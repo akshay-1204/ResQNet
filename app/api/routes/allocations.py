@@ -367,6 +367,16 @@ def create_allocation(
             detail="allocation_details must be a JSON object",
         )
 
+    for key, value in payload.allocation_details.items():
+        if key != "inventory_reservations" and not isinstance(value, str):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Resource quantities require explicit "
+                    "inventory_reservations"
+                ),
+            )
+
     reserve_inventory(
         db=db,
         allocation_details=payload.allocation_details,

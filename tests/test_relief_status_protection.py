@@ -217,8 +217,8 @@ def _prepare_approved_allocation(status_context, with_approval=True):
         "shelter_id": None,
         "volunteer_id": None,
         "allocation_details": {
-            "food_kits": 20,
-            "water_bottles": 40,
+            "food_note": "Test description only (20); no inventory reserved",
+            "water_note": "Test description only (40); no inventory reserved",
         },
     }
 
@@ -292,7 +292,7 @@ def test_allocation_plan_mismatch_rejected(status_context):
     db = status_context["db"]
     payload = _prepare_approved_allocation(status_context)
 
-    payload["allocation_details"]["food_kits"] = 99
+    payload["allocation_details"]["food_note"] = "Modified description"
 
     before = db.query(Allocation).count()
 
@@ -373,8 +373,8 @@ def test_allocation_cannot_be_modified_without_new_approval(
             f"/allocations/{allocation_id}",
             json={
                 "allocation_details": {
-                    "food_kits": 100,
-                    "water_bottles": 40,
+                    "food_note": "Test description only (100); no inventory reserved",
+                    "water_note": "Test description only (40); no inventory reserved",
                 }
             },
         )
@@ -386,8 +386,8 @@ def test_allocation_cannot_be_modified_without_new_approval(
     saved_allocation = db.get(Allocation, allocation_id)
 
     assert saved_allocation.allocation_details == {
-        "food_kits": 20,
-        "water_bottles": 40,
+        "food_note": "Test description only (20); no inventory reserved",
+        "water_note": "Test description only (40); no inventory reserved",
     }
 
 
@@ -466,8 +466,8 @@ def test_complete_human_approval_to_allocation_workflow(
         "shelter_id": None,
         "volunteer_id": None,
         "allocation_details": {
-            "food_kits": 20,
-            "water_bottles": 40,
+            "food_note": "Test description only (20); no inventory reserved",
+            "water_note": "Test description only (40); no inventory reserved",
         },
     }
 
@@ -765,7 +765,7 @@ def test_shelter_rejects_group_exceeding_capacity(
         "shelter_id": shelter.id,
         "volunteer_id": None,
         "allocation_details": {
-            "food_kits": 20,
+            "food_note": "Test description only (20); no inventory reserved",
         },
     }
 
@@ -840,7 +840,7 @@ def test_successful_allocation_reserves_shelter_capacity(
         "shelter_id": shelter.id,
         "volunteer_id": None,
         "allocation_details": {
-            "food_kits": 20,
+            "food_note": "Test description only (20); no inventory reserved",
         },
     }
 
@@ -917,7 +917,7 @@ def test_cancelling_allocation_releases_shelter_capacity(
         "shelter_id": shelter.id,
         "volunteer_id": None,
         "allocation_details": {
-            "food_kits": 20,
+            "food_note": "Test description only (20); no inventory reserved",
         },
     }
 
@@ -1008,7 +1008,7 @@ def test_duplicate_pending_allocation_approval_rejected(
         "shelter_id": None,
         "volunteer_id": None,
         "allocation_details": {
-            "food_kits": 20,
+            "food_note": "Test description only (20); no inventory reserved",
         },
     }
 
@@ -1034,7 +1034,7 @@ def test_duplicate_pending_allocation_approval_rejected(
                 "proposed_plan": {
                     **plan,
                     "allocation_details": {
-                        "food_kits": 50,
+                        "food_note": "Test description only (50); no inventory reserved",
                     },
                 },
             },
