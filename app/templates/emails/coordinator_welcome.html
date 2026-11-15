@@ -1,0 +1,68 @@
+
+{% extends "base.html" %}
+
+{% block title %}
+Welcome to ResQNet - Relief Coordinator
+{% endblock %}
+
+{% block content %}
+
+<h2 style="color:#123d62; margin-top:0;">
+    Welcome, Relief Coordinator!
+</h2>
+
+<p>Hello {{ full_name }},</p>
+
+<p>
+    Welcome to the ResQNet disaster response
+    and relief management platform.
+</p>
+
+<p>
+    Your coordinator account provides access
+    to authorized relief coordination activities.
+</p>
+
+<table role="presentation"
+       width="100%"
+       cellpadding="0"
+       cellspacing="0"
+       style="background-color:#eaf3fa; margin:24px 0;">
+
+    <tr>
+        <td style="padding:18px;">
+
+            <strong style="color:#123d62;">
+                Account Role: RELIEF_COORDINATOR
+            </strong>
+
+            <p>
+                Depending on your permissions,
+                you may review relief requests,
+                assess resource recommendations,
+                and coordinate approved operations.
+            </p>
+
+            <p style="margin-bottom:0;">
+                All relief allocations must follow
+                the required authorization and
+                approval process.
+            </p>
+
+        </td>
+    </tr>
+
+</table>
+
+<p>
+    Please use the ResQNet dashboard to manage
+    your authorized responsibilities.
+</p>
+
+<p>
+    Regards,<br>
+    <strong>ResQNet Team</strong>
+</p>
+
+{% endblock %}
+
