@@ -12,6 +12,7 @@ from app.schemas.approval import (
     ApprovalRequestResponse
 )
 from app.core.dependencies import require_roles
+from app.api.routes.audit_logs import record_audit_log
 
 router = APIRouter(
     prefix="/approvals",
@@ -241,7 +242,25 @@ def make_approval_decision(
 
         relief_request.status = "APPROVED"
 
-    db.commit()
+    record_audit_log(
+     db=db,
+        user_id=current_user.id,
+        action="APPROVAL_DECIDED",
+        entity_type="ApprovalRequest",
+        entity_id=approval_request.id,
+        description=(
+            f"Decision {payload.decision} recorded for "
+            f"approval request {approval_request.id}, "
+            f"related to relief request {approval_request.request_id}"
+        ),
+    )
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
     db.refresh(approval_request)
 
     return approval_request

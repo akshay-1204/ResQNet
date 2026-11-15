@@ -18,6 +18,7 @@ from app.schemas.allocation import (
     AllocationResponse
 )
 from app.core.dependencies import require_roles
+from app.api.routes.audit_logs import record_audit_log
 
 router = APIRouter(
     prefix="/allocations",
@@ -228,6 +229,23 @@ def create_allocation(
 
     db.add(allocation)
     relief_request.status = "ALLOCATED"
+
+    # Obtain the allocation ID before writing the audit event.
+    # This remains inside the current database transaction.
+    db.flush()
+
+    record_audit_log(
+        db=db,
+        user_id=current_user.id,
+        action="ALLOCATION_CREATED",
+        entity_type="Allocation",
+        entity_id=allocation.id,
+        description=(
+            f"Allocation {allocation.id} created for "
+            f"relief request {allocation.request_id}; "
+            f"approved by user {allocation.approved_by}"
+        ),
+    )
 
     try:
         db.commit()
@@ -500,6 +518,20 @@ def update_allocation_status(
         relief_request.status = "CANCELLED"
 
     allocation.status = next_status
+
+    if next_status == "CANCELLED":
+        record_audit_log(
+            db=db,
+            user_id=current_user.id,
+            action="ALLOCATION_CANCELLED",
+            entity_type="Allocation",
+            entity_id=allocation.id,
+            description=(
+                f"Allocation {allocation.id} cancelled for "
+                f"relief request {allocation.request_id}; "
+                f"previous status: {current_status}"
+            ),
+        )
 
     try:
         db.commit()

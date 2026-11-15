@@ -580,6 +580,43 @@ def test_complete_human_approval_to_allocation_workflow(
     assert saved_approval.decision == "APPROVED"
     assert saved_approval.approved_by == coordinator.id
 
+    from app.models.models import AuditLog
+
+    db.expire_all()
+
+    approval_logs = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.action == "APPROVAL_DECIDED",
+            AuditLog.entity_type == "ApprovalRequest",
+            AuditLog.entity_id == approval_id,
+        )
+        .all()
+    )
+
+    assert len(approval_logs) == 1
+    assert approval_logs[0].user_id == coordinator.id
+    assert "APPROVED" in approval_logs[0].description
+
+    allocation_id = (
+        db.query(Allocation.id)
+        .filter(Allocation.request_id == request_id)
+        .scalar()
+    )
+
+    creation_logs = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.action == "ALLOCATION_CREATED",
+            AuditLog.entity_type == "Allocation",
+            AuditLog.entity_id == allocation_id,
+        )
+        .all()
+    )
+
+    assert len(creation_logs) == 1
+    assert creation_logs[0].user_id == coordinator.id
+
 
 def test_invalid_allocation_status_rejected(status_context):
     db = status_context["db"]
@@ -943,6 +980,23 @@ def test_cancelling_allocation_releases_shelter_capacity(
     assert saved.status == "CANCELLED"
     assert saved_shelter.current_occupancy == 10
 
+    from app.models.models import AuditLog
+
+    db.expire_all()
+
+    cancellation_logs = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.action == "ALLOCATION_CANCELLED",
+            AuditLog.entity_type == "Allocation",
+            AuditLog.entity_id == allocation_id,
+        )
+        .all()
+    )
+
+    assert len(cancellation_logs) == 1
+    assert cancellation_logs[0].user_id == coordinator.id
+    assert "cancelled" in cancellation_logs[0].description.lower()
 
 def test_duplicate_pending_allocation_approval_rejected(
     status_context,
