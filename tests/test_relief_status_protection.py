@@ -1055,3 +1055,169 @@ def test_duplicate_pending_allocation_approval_rejected(
 
     assert len(approvals) == 1
     assert approvals[0].decision == "PENDING"
+
+
+def test_inventory_reservation_and_cancellation(status_context):
+    from app.models.models import (
+        Allocation,
+        ApprovalRequest,
+        AuditLog,
+        Inventory,
+        Organization,
+        Resource,
+    )
+
+    db = status_context["db"]
+    request_id = status_context["request_id"]
+    coordinator = status_context["coordinator"]
+
+    suffix = uuid4().hex[:12]
+
+    organization = Organization(
+        name=f"Inventory Integration Organization {suffix}",
+        address="Test Address",
+        contact_email=f"inventory-{suffix}@example.com",
+        contact_phone="9000099933",
+        verification_status="VERIFIED",
+    )
+
+    resource = Resource(
+        resource_name="Integration Test Food Kits",
+        category="FOOD",
+        unit="kits",
+    )
+
+    db.add_all([organization, resource])
+    db.flush()
+
+    inventory = Inventory(
+        organization_id=organization.id,
+        resource_id=resource.id,
+        available_quantity=15,
+        reserved_quantity=0,
+    )
+
+    db.add(inventory)
+    db.flush()
+
+    inventory_id = inventory.id
+
+    plan = {
+        "shelter_id": None,
+        "volunteer_id": None,
+        "allocation_details": {
+            "inventory_reservations": [
+                {
+                    "inventory_id": inventory_id,
+                    "quantity": 20,
+                }
+            ]
+        },
+    }
+
+    relief_request = db.get(ReliefRequest, request_id)
+    relief_request.status = "APPROVED"
+
+    approval = ApprovalRequest(
+        workflow_id=f"inventory-test-{suffix}",
+        request_id=request_id,
+        approval_type="ALLOCATION",
+        proposed_plan=plan,
+        decision="APPROVED",
+        approved_by=coordinator.id,
+        decided_at=datetime.now(timezone.utc),
+    )
+
+    db.add(approval)
+    db.flush()
+
+    with TestClient(app) as client:
+
+        # Insufficient stock must block allocation.
+        insufficient = client.post(
+            "/allocations/",
+            json={
+                "request_id": request_id,
+                **plan,
+            },
+        )
+
+        assert insufficient.status_code == 409, insufficient.text
+
+        db.expire_all()
+        saved_inventory = db.get(Inventory, inventory_id)
+
+        assert saved_inventory.available_quantity == 15
+        assert saved_inventory.reserved_quantity == 0
+
+        assert (
+            db.query(Allocation)
+            .filter(Allocation.request_id == request_id)
+            .count()
+            == 0
+        )
+
+        # Increase stock, then create the approved allocation.
+        saved_inventory.available_quantity = 30
+        db.flush()
+
+        created = client.post(
+            "/allocations/",
+            json={
+                "request_id": request_id,
+                **plan,
+            },
+        )
+
+        assert created.status_code == 201, created.text
+        allocation_id = created.json()["id"]
+
+        db.expire_all()
+        saved_inventory = db.get(Inventory, inventory_id)
+
+        assert saved_inventory.available_quantity == 10
+        assert saved_inventory.reserved_quantity == 20
+
+        # Cancellation must restore inventory exactly once.
+        cancelled = client.patch(
+            f"/allocations/{allocation_id}/status",
+            json={"status": "CANCELLED"},
+        )
+
+        assert cancelled.status_code == 200, cancelled.text
+
+        db.expire_all()
+        saved_inventory = db.get(Inventory, inventory_id)
+
+        assert saved_inventory.available_quantity == 30
+        assert saved_inventory.reserved_quantity == 0
+
+        repeated = client.patch(
+            f"/allocations/{allocation_id}/status",
+            json={"status": "CANCELLED"},
+        )
+
+        assert repeated.status_code == 409, repeated.text
+
+    db.expire_all()
+
+    assert db.get(Inventory, inventory_id).available_quantity == 30
+    assert db.get(Inventory, inventory_id).reserved_quantity == 0
+
+    creation_logs = db.query(AuditLog).filter(
+        AuditLog.action == "ALLOCATION_CREATED",
+        AuditLog.entity_type == "Allocation",
+        AuditLog.entity_id == allocation_id,
+    ).all()
+
+    cancellation_logs = db.query(AuditLog).filter(
+        AuditLog.action == "ALLOCATION_CANCELLED",
+        AuditLog.entity_type == "Allocation",
+        AuditLog.entity_id == allocation_id,
+    ).all()
+
+    assert len(creation_logs) == 1
+    assert len(cancellation_logs) == 1
+    assert creation_logs[0].user_id == coordinator.id
+    assert cancellation_logs[0].user_id == coordinator.id
+

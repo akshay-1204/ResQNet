@@ -57,8 +57,52 @@ class ApprovalRequestCreate(BaseModel):
                 "allocation_details keys must be strings"
             )
 
-        return self
+        # Validate explicitly requested inventory reservations.
+        reservations = details.get("inventory_reservations")
 
+        if reservations is not None:
+            if not isinstance(reservations, list) or not reservations:
+                raise ValueError(
+                    "inventory_reservations must be a nonempty list"
+                )
+
+            seen_inventory_ids = set()
+
+            for item in reservations:
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        "Each inventory reservation must be an object"
+                    )
+
+                if set(item.keys()) != {
+                    "inventory_id",
+                    "quantity",
+                }:
+                    raise ValueError(
+                        "Each reservation must contain exactly "
+                        "inventory_id and quantity"
+                    )
+
+                inventory_id = item["inventory_id"]
+                quantity = item["quantity"]
+
+                if type(inventory_id) is not int or inventory_id <= 0:
+                    raise ValueError(
+                        "inventory_id must be a positive integer"
+                    )
+
+                if type(quantity) is not int or quantity <= 0:
+                    raise ValueError(
+                        "quantity must be a positive integer"
+                    )
+
+                if inventory_id in seen_inventory_ids:
+                    raise ValueError(
+                        "Duplicate inventory_id in reservation plan"
+                    )
+
+                seen_inventory_ids.add(inventory_id)
+        return self
 
 class ApprovalDecisionUpdate(BaseModel):
     decision: str = Field(pattern="^(APPROVED|REJECTED)$")

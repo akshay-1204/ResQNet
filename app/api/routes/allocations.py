@@ -6,10 +6,11 @@ from app.database.db import get_db
 from app.models.models import (
     Allocation,
     ApprovalRequest,
+    Inventory,
     ReliefRequest,
     Shelter,
     Volunteer,
-    User
+    User,
 )
 from app.schemas.allocation import (
     AllocationCreate,
@@ -98,6 +99,157 @@ def validate_volunteer(db: Session, volunteer_id: int):
         )
 
     return volunteer
+
+# Helper: Reserve explicitly approved inventory quantities.
+# This function does not commit the transaction.
+def reserve_inventory(
+    db: Session,
+    allocation_details: dict,
+):
+    reservations = allocation_details.get(
+        "inventory_reservations"
+    )
+
+    # Legacy allocations without explicit inventory references
+    # do not reserve stock.
+    if reservations is None:
+        return
+
+    if not isinstance(reservations, list) or not reservations:
+        raise HTTPException(
+            status_code=422,
+            detail="inventory_reservations must be a nonempty list",
+        )
+
+    validated = []
+    seen_ids = set()
+
+    for item in reservations:
+        if not isinstance(item, dict) or set(item) != {
+            "inventory_id",
+            "quantity",
+        }:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid inventory reservation structure",
+            )
+
+        inventory_id = item["inventory_id"]
+        quantity = item["quantity"]
+
+        if (
+            type(inventory_id) is not int
+            or inventory_id <= 0
+            or type(quantity) is not int
+            or quantity <= 0
+            or inventory_id in seen_ids
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid or duplicate inventory reservation",
+            )
+
+        seen_ids.add(inventory_id)
+        validated.append((inventory_id, quantity))
+
+    # Consistent lock ordering helps avoid deadlocks when
+    # concurrent allocations request overlapping inventory.
+    for inventory_id, quantity in sorted(validated):
+        inventory = (
+            db.query(Inventory)
+            .filter(Inventory.id == inventory_id)
+            .with_for_update()
+            .first()
+        )
+
+        if inventory is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Inventory {inventory_id} not found",
+            )
+
+        if inventory.available_quantity < quantity:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Insufficient available inventory "
+                    f"for inventory ID {inventory_id}"
+                ),
+            )
+
+        inventory.available_quantity -= quantity
+        inventory.reserved_quantity += quantity
+
+
+
+
+# Helper: Release reserved inventory when an allocation is cancelled.
+# The caller owns the database transaction.
+def release_inventory(db: Session, allocation_details: dict):
+    reservations = allocation_details.get("inventory_reservations")
+
+    if reservations is None:
+        return
+
+    if not isinstance(reservations, list) or not reservations:
+        raise HTTPException(
+            status_code=409,
+            detail="Stored inventory reservations are invalid",
+        )
+
+    validated = []
+    seen_ids = set()
+
+    for item in reservations:
+        if not isinstance(item, dict) or set(item) != {
+            "inventory_id",
+            "quantity",
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail="Invalid stored inventory reservation",
+            )
+
+        inventory_id = item["inventory_id"]
+        quantity = item["quantity"]
+
+        if (
+            type(inventory_id) is not int
+            or inventory_id <= 0
+            or type(quantity) is not int
+            or quantity <= 0
+            or inventory_id in seen_ids
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Invalid or duplicate stored reservation",
+            )
+
+        seen_ids.add(inventory_id)
+        validated.append((inventory_id, quantity))
+
+    for inventory_id, quantity in sorted(validated):
+        inventory = (
+            db.query(Inventory)
+            .filter(Inventory.id == inventory_id)
+            .with_for_update()
+            .first()
+        )
+
+        if inventory is None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Reserved inventory {inventory_id} is missing",
+            )
+
+        if inventory.reserved_quantity < quantity:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Insufficient reserved stock for inventory {inventory_id}",
+            )
+
+        inventory.reserved_quantity -= quantity
+        inventory.available_quantity += quantity
 
 
 # 1. Create an allocation
@@ -209,8 +361,16 @@ def create_allocation(
             required_spaces=relief_request.people_count,
         )
 
-    if payload.volunteer_id is not None:
-        validate_volunteer(db, payload.volunteer_id)
+    if not isinstance(payload.allocation_details, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="allocation_details must be a JSON object",
+        )
+
+    reserve_inventory(
+        db=db,
+        allocation_details=payload.allocation_details,
+    )
 
     # Reserve the full group's shelter capacity in the
     # same transaction as allocation creation.
@@ -473,6 +633,16 @@ def update_allocation_status(
     # Cancellation releases shelter capacity in the
     # same database transaction as the status change.
     if next_status == "CANCELLED":
+        if not isinstance(allocation.allocation_details, dict):
+            raise HTTPException(
+                status_code=409,
+                detail="Stored allocation details are invalid",
+            )
+
+        release_inventory(
+            db=db,
+            allocation_details=allocation.allocation_details,
+        )
         relief_request = (
             db.query(ReliefRequest)
             .filter(ReliefRequest.id == allocation.request_id)
