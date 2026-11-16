@@ -195,9 +195,12 @@ def make_approval_decision(
         require_roles("ADMIN", "RELIEF_COORDINATOR")
     )
 ):
-    approval_request = db.query(ApprovalRequest).filter(
-        ApprovalRequest.id == approval_id
-    ).first()
+    approval_request = (
+        db.query(ApprovalRequest)
+        .filter(ApprovalRequest.id == approval_id)
+        .with_for_update()
+        .first()
+    )
 
     if not approval_request:
         raise HTTPException(
