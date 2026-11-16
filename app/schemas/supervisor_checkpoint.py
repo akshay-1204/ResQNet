@@ -23,7 +23,7 @@ class SupervisorCheckpointState(TypedDict, total=False):
     - Trusted authorization decisions
     """
 
-    
+
     workflow_id: str
     proposal_sha256: str
     request_id: int
