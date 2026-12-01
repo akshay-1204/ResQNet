@@ -7,6 +7,7 @@ from app.models.models import (
     Allocation,
     ApprovalRequest,
     Inventory,
+    Vehicle,
     ReliefRequest,
     Shelter,
     Volunteer,
@@ -78,7 +79,7 @@ def validate_shelter(
 def validate_volunteer(db: Session, volunteer_id: int):
     volunteer = db.query(Volunteer).filter(
         Volunteer.id == volunteer_id
-    ).first()
+    ).with_for_update().first()
 
     if not volunteer:
         raise HTTPException(
@@ -97,6 +98,10 @@ def validate_volunteer(db: Session, volunteer_id: int):
             status_code=409,
             detail="Volunteer is not currently available"
         )
+
+    user = db.get(User, volunteer.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=409, detail="Volunteer account is inactive")
 
     return volunteer
 
@@ -361,6 +366,10 @@ def create_allocation(
             required_spaces=relief_request.people_count,
         )
 
+    assigned_volunteer = None
+    if payload.volunteer_id is not None:
+        assigned_volunteer = validate_volunteer(db, payload.volunteer_id)
+
     if not isinstance(payload.allocation_details, dict):
         raise HTTPException(
             status_code=422,
@@ -368,7 +377,10 @@ def create_allocation(
         )
 
     for key, value in payload.allocation_details.items():
-        if key != "inventory_reservations" and not isinstance(value, str):
+        if key == "vehicle_id":
+            if type(value) is not int or value <= 0:
+                raise HTTPException(status_code=422, detail="vehicle_id must be a positive integer")
+        elif key != "inventory_reservations" and not isinstance(value, str):
             raise HTTPException(
                 status_code=422,
                 detail=(
@@ -376,6 +388,15 @@ def create_allocation(
                     "inventory_reservations"
                 ),
             )
+
+    vehicle = None
+    vehicle_id = payload.allocation_details.get("vehicle_id")
+    if vehicle_id is not None:
+        vehicle = db.query(Vehicle).filter(Vehicle.id == vehicle_id).with_for_update().first()
+        if vehicle is None:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        if vehicle.availability_status != "AVAILABLE":
+            raise HTTPException(status_code=409, detail="Vehicle is not available")
 
     reserve_inventory(
         db=db,
@@ -388,6 +409,12 @@ def create_allocation(
         reserved_shelter.current_occupancy += (
             relief_request.people_count
         )
+
+    if assigned_volunteer is not None:
+        assigned_volunteer.availability_status = "ON_DUTY"
+
+    if vehicle is not None:
+        vehicle.availability_status = "IN_USE"
 
     allocation = Allocation(
         request_id=payload.request_id,
@@ -640,6 +667,17 @@ def update_allocation_status(
             ),
         )
 
+    if next_status == "COMPLETED":
+        relief_request = (
+            db.query(ReliefRequest)
+            .filter(ReliefRequest.id == allocation.request_id)
+            .with_for_update()
+            .first()
+        )
+        if relief_request is None or relief_request.status != "ALLOCATED":
+            raise HTTPException(status_code=409, detail="Relief request is not allocated")
+        relief_request.status = "COMPLETED"
+
     # Cancellation releases shelter capacity in the
     # same database transaction as the status change.
     if next_status == "CANCELLED":
@@ -649,10 +687,6 @@ def update_allocation_status(
                 detail="Stored allocation details are invalid",
             )
 
-        release_inventory(
-            db=db,
-            allocation_details=allocation.allocation_details,
-        )
         relief_request = (
             db.query(ReliefRequest)
             .filter(ReliefRequest.id == allocation.request_id)
@@ -696,6 +730,31 @@ def update_allocation_status(
         # Cancelled allocations cannot be reused through
         # the existing allocation creation workflow.
         relief_request.status = "CANCELLED"
+
+    if next_status in {"CANCELLED", "COMPLETED"} and allocation.volunteer_id is not None:
+        volunteer = (
+            db.query(Volunteer)
+            .filter(Volunteer.id == allocation.volunteer_id)
+            .with_for_update()
+            .first()
+        )
+        if volunteer is None or volunteer.availability_status != "ON_DUTY":
+            raise HTTPException(status_code=409, detail="Volunteer assignment is inconsistent")
+        volunteer.availability_status = "AVAILABLE"
+
+    if next_status in {"CANCELLED", "COMPLETED"} and isinstance(allocation.allocation_details, dict):
+        vehicle_id = allocation.allocation_details.get("vehicle_id")
+        if vehicle_id is not None:
+            if type(vehicle_id) is not int or vehicle_id <= 0:
+                raise HTTPException(status_code=409, detail="Stored vehicle assignment is invalid")
+            vehicle = db.query(Vehicle).filter(Vehicle.id == vehicle_id).with_for_update().first()
+            if vehicle is None or vehicle.availability_status != "IN_USE":
+                raise HTTPException(status_code=409, detail="Vehicle assignment is inconsistent")
+            vehicle.availability_status = "AVAILABLE"
+
+    if next_status == "CANCELLED":
+        # Match creation's shelter → volunteer → vehicle → inventory lock order.
+        release_inventory(db=db, allocation_details=allocation.allocation_details)
 
     allocation.status = next_status
 

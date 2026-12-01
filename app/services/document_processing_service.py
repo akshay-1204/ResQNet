@@ -10,6 +10,7 @@ from app.services.docx_service import extract_text_from_docx
 from app.services.chunking_service import chunk_document_pages
 from app.services.embedding_service import generate_document_embeddings
 from app.services.document_chunks import replace_document_chunks
+from app.core.nvidia_client import NVIDIA_MODEL
 
 
 def process_document(
@@ -114,7 +115,8 @@ def process_document(
             "page_number": chunk["page_number"],
             "embedding": embedding,
             "chunk_metadata": {
-                "chunk_index": chunk["chunk_index"]
+                "chunk_index": chunk["chunk_index"],
+                "embedding_model": NVIDIA_MODEL,
             }
         })
 

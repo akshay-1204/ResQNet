@@ -111,6 +111,15 @@ def update_disaster(
         exclude_none=True
     )
 
+    # Partial updates must not leave an invalid half-coordinate pair.
+    new_latitude = update_data.get("latitude", disaster.latitude)
+    new_longitude = update_data.get("longitude", disaster.longitude)
+    if (new_latitude is None) != (new_longitude is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Latitude and longitude must be provided together",
+        )
+
     for field, value in update_data.items():
         setattr(disaster, field, value)
 

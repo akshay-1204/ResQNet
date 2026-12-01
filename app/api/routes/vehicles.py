@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.database.db import get_db
-from app.models.models import Vehicle, Volunteer, User
+from app.models.models import Allocation, Vehicle, Volunteer, User
 from app.schemas.vehicle import (
     VehicleCreate,
     VehicleUpdate,
@@ -16,6 +16,14 @@ router = APIRouter(
     prefix="/vehicles",
     tags=["Vehicles"]
 )
+
+
+def has_active_allocation(db: Session, vehicle_id: int) -> bool:
+    """The approved allocation plan stores optional vehicle assignments as JSON."""
+    return db.query(Allocation.id).filter(
+        Allocation.status.in_(["APPROVED", "IN_PROGRESS"]),
+        Allocation.allocation_details["vehicle_id"].as_string() == str(vehicle_id),
+    ).first() is not None
 
 
 # 1. Register a vehicle
@@ -44,6 +52,9 @@ def create_vehicle(
                 status_code=404,
                 detail="Volunteer profile not found"
             )
+
+        if volunteer.verification_status != "VERIFIED":
+            raise HTTPException(status_code=403, detail="Volunteer verification is required")
 
         # Do not trust association IDs supplied by the client.
         vehicle_data["volunteer_id"] = volunteer.id
@@ -133,13 +144,16 @@ def update_vehicle(
 ):
     vehicle = db.query(Vehicle).filter(
         Vehicle.id == vehicle_id
-    ).first()
+    ).with_for_update().first()
 
     if not vehicle:
         raise HTTPException(
             status_code=404,
             detail="Vehicle not found"
         )
+
+    if has_active_allocation(db, vehicle.id):
+        raise HTTPException(status_code=409, detail="Vehicle is assigned to an active allocation")
 
     update_data = payload.model_dump(exclude_unset=True)
 
@@ -180,7 +194,7 @@ def update_vehicle_availability(
 
     vehicle = db.query(Vehicle).filter(
         Vehicle.id == vehicle_id
-    ).first()
+    ).with_for_update().first()
 
     if not vehicle:
         raise HTTPException(
@@ -199,6 +213,8 @@ def update_vehicle_availability(
                 detail="You can update only your own vehicle's availability"
             )
 
+    if has_active_allocation(db, vehicle.id) and payload.availability_status != "IN_USE":
+        raise HTTPException(status_code=409, detail="Vehicle is assigned to an active allocation")
     vehicle.availability_status = payload.availability_status
 
     db.commit()
@@ -216,7 +232,7 @@ def delete_vehicle(
 ):
     vehicle = db.query(Vehicle).filter(
         Vehicle.id == vehicle_id
-    ).first()
+    ).with_for_update().first()
 
     if not vehicle:
         raise HTTPException(
@@ -224,6 +240,8 @@ def delete_vehicle(
             detail="Vehicle not found"
         )
 
+    if has_active_allocation(db, vehicle.id):
+        raise HTTPException(status_code=409, detail="Vehicle is assigned to an active allocation")
     db.delete(vehicle)
 
     try:

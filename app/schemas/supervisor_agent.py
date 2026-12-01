@@ -69,6 +69,13 @@ class SupervisorAgentInput(BaseModel):
         return self
 
 
+class SupervisorProposalInput(SupervisorAgentInput):
+    reviewer_id: int | None = Field(default=None, gt=0)
+    review_timeout_hours: int = Field(default=24, ge=1, le=168)
+    vehicle_id: int | None = Field(default=None, gt=0)
+    review_timeout_hours: int = Field(default=24, ge=1, le=168)
+
+
 class SupervisorAgentResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

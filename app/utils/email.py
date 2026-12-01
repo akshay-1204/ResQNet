@@ -155,7 +155,8 @@ def send_welcome_email(
                 context=ssl.create_default_context(),
             ) as server:
                 server.login(smtp_username, smtp_password)
-                server.send_message(message)
+                if server.send_message(message):
+                    return False
 
         else:
             with smtplib.SMTP(
@@ -169,7 +170,8 @@ def send_welcome_email(
                 )
                 server.ehlo()
                 server.login(smtp_username, smtp_password)
-                server.send_message(message)
+                if server.send_message(message):
+                    return False
 
         print("Welcome email submitted to SMTP server.")
         return True
@@ -289,7 +291,8 @@ def send_disaster_alert_email(
                     smtp_username,
                     smtp_password,
                 )
-                server.send_message(message)
+                if server.send_message(message):
+                    return False
 
         else:
             with smtplib.SMTP(
@@ -306,7 +309,8 @@ def send_disaster_alert_email(
                     smtp_username,
                     smtp_password,
                 )
-                server.send_message(message)
+                if server.send_message(message):
+                    return False
 
 
         return True

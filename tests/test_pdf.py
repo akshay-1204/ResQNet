@@ -8,7 +8,7 @@ from app.services.chunking_service import chunk_document_pages
 def test_pdf_extraction_and_chunking():
     """Verify PDF extraction and document chunking."""
 
-    pdf_path = Path(__file__).parent / "sample.pdf"
+    pdf_path = Path(__file__).parent / "fixtures" / "synthetic_relief_policy.pdf"
 
     assert pdf_path.is_file(), (
         f"Test PDF not found: {pdf_path}"

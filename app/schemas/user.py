@@ -50,3 +50,15 @@ class UserRoleUpdate(BaseModel):
         "SHELTER_MANAGER",
         "RELIEF_COORDINATOR"
     ]
+
+class VolunteerRegistration(UserCreate):
+    model_config = ConfigDict(extra="forbid")
+    skills: list[str] = Field(default_factory=list, max_length=30)
+    training_details: str | None = Field(default=None, max_length=4000)
+
+
+class OrganizationRegistration(UserCreate):
+    model_config = ConfigDict(extra="forbid")
+    organization_name: str = Field(min_length=2, max_length=150)
+    organization_address: str = Field(min_length=2, max_length=1000)
+    registration_number: str | None = Field(default=None, max_length=100)

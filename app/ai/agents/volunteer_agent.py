@@ -81,6 +81,10 @@ def build_volunteer_graph(db: Session):
 
         assistance = request.assistance_type
 
+        # Older citizen forms stored one category as a string.
+        if isinstance(assistance, str):
+            assistance = [assistance]
+
         if not isinstance(assistance, list):
             raise ValueError(
                 "assistance_type must be a list of strings"

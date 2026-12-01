@@ -19,6 +19,7 @@ from app.api.routes.audit_logs import router as audit_logs_router
 from app.api.routes.rag import router as rag_router
 from app.api.routes.location import router as location_router
 from app.api.routes.supervisor import router as supervisor_router
+from app.api.routes.notifications import router as notifications_router
 
 app = FastAPI(
     title="ResQNet",
@@ -49,6 +50,7 @@ app.include_router(rag_router)
 # Location Agent API router
 app.include_router(location_router)
 app.include_router(supervisor_router)
+app.include_router(notifications_router)
 
 @app.get("/")
 def home():
@@ -56,3 +58,4 @@ def home():
         "message": "Welcome to ResQNet API",
         "status": "Running"
     }
+

@@ -6,6 +6,7 @@ ApprovalDecision = Literal[
     "PENDING",
     "APPROVED",
     "REJECTED",
+    "EXPIRED",
     "CHANGES_REQUESTED",
 ]
 
@@ -42,6 +43,7 @@ class SupervisorCheckpointState(TypedDict, total=False):
         "AWAITING_APPROVAL",
         "APPROVED",
         "REJECTED",
+        "EXPIRED",
         "CHANGES_REQUESTED",
         "COMPLETED",
         "FAILED",

@@ -7,9 +7,10 @@ from fastapi import (
     BackgroundTasks
 )
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.database.db import get_db
-from app.models.models import User
+from app.models.models import User, Volunteer, Organization, OrganizationApplicant
 
 from app.schemas.user import (
     UserCreate,
@@ -17,7 +18,7 @@ from app.schemas.user import (
     UserUpdate,
     UserResponse,
     UserStatusUpdate,
-    UserRoleUpdate
+    UserRoleUpdate, VolunteerRegistration, OrganizationRegistration
 )
 from app.core.security import (
     hash_password,
@@ -84,6 +85,48 @@ def create_user(
         user.full_name
     )
 
+    return user
+
+
+@router.post("/register-volunteer", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def register_volunteer(payload: VolunteerRegistration, db: Session = Depends(get_db)):
+    """Create an unverified volunteer account and profile atomically."""
+    if db.query(User.id).filter((User.email == payload.email) | (User.phone == payload.phone)).first():
+        raise HTTPException(status_code=409, detail="Email or phone number already exists")
+    user = User(full_name=payload.full_name, email=payload.email, phone=payload.phone,
+                hashed_password=hash_password(payload.password), role="VOLUNTEER")
+    try:
+        db.add(user)
+        db.flush()
+        db.add(Volunteer(user_id=user.id, skills=payload.skills,
+                         training_details=payload.training_details, verification_status="PENDING"))
+        db.commit()
+        db.refresh(user)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email or phone number already exists") from exc
+    return user
+
+
+@router.post("/register-organization", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def register_organization(payload: OrganizationRegistration, db: Session = Depends(get_db)):
+    """Create a pending organization and the applicant account together."""
+    if db.query(User.id).filter((User.email == payload.email) | (User.phone == payload.phone)).first():
+        raise HTTPException(status_code=409, detail="Email or phone number already exists")
+    user = User(full_name=payload.full_name, email=payload.email, phone=payload.phone,
+                hashed_password=hash_password(payload.password), role="ORGANIZATION")
+    organization = Organization(name=payload.organization_name, address=payload.organization_address,
+                                registration_number=payload.registration_number, contact_email=payload.email,
+                                contact_phone=payload.phone, verification_status="PENDING")
+    try:
+        db.add_all([user, organization])
+        db.flush()
+        db.add(OrganizationApplicant(user_id=user.id, organization_id=organization.id))
+        db.commit()
+        db.refresh(user)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Account or organization registration already exists") from exc
     return user
 
 

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.database.db import get_db
-from app.models.models import Volunteer, User
+from app.models.models import Allocation, Volunteer, User
 from app.schemas.volunteer import (
     VolunteerCreate,
     VolunteerUpdate,
@@ -178,13 +178,20 @@ def update_my_availability(
 
     volunteer = db.query(Volunteer).filter(
         Volunteer.user_id == current_user.id
-    ).first()
+    ).with_for_update().first()
 
     if not volunteer:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Volunteer profile not found"
         )
+
+    active_assignment = db.query(Allocation.id).filter(
+        Allocation.volunteer_id == volunteer.id,
+        Allocation.status.in_(["APPROVED", "IN_PROGRESS"]),
+    ).first()
+    if active_assignment and payload.availability_status != "ON_DUTY":
+        raise HTTPException(status_code=409, detail="Availability cannot change while assigned to an active allocation")
 
     volunteer.availability_status = payload.availability_status
 

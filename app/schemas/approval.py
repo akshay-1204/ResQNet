@@ -59,7 +59,10 @@ class ApprovalRequestCreate(BaseModel):
 
         # Resource quantities require explicit inventory references.
         for key, value in details.items():
-            if key != "inventory_reservations" and not isinstance(value, str):
+            if key == "vehicle_id":
+                if type(value) is not int or value <= 0:
+                    raise ValueError("vehicle_id must be a positive integer")
+            elif key != "inventory_reservations" and not isinstance(value, str):
                 raise ValueError(
                     "Non-inventory allocation details must be text; "
                     "resource quantities require inventory_reservations"

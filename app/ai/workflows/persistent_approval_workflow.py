@@ -22,6 +22,7 @@ def build_persistent_approval_workflow(
     db: Session,
     acting_user_id: int,
     expected_workflow_id: str,
+    database_lock=None,
 ):
     """
     Build a checkpoint-compatible, read-only approval workflow.
@@ -145,6 +146,9 @@ def build_persistent_approval_workflow(
                 "Approval is still pending in PostgreSQL"
             )
 
+        if decision == "EXPIRED":
+            return {"approval_decision": "EXPIRED", "workflow_status": "EXPIRED"}
+
         if decision == "REJECTED":
             return {
                 "approval_decision": "REJECTED",
@@ -163,14 +167,26 @@ def build_persistent_approval_workflow(
 
     workflow = StateGraph(SupervisorCheckpointState)
 
+    def synchronized(node):
+        if database_lock is None:
+            return node
+
+        def run(state: SupervisorCheckpointState, config: RunnableConfig) -> dict:
+            # LangGraph may save checkpoints while another thread runs a node.
+            # Both use the same connection, so serialize their database work.
+            with database_lock:
+                return node(state, config)
+
+        return run
+
     workflow.add_node(
         "validate_approval",
-        validate_approval,
+        synchronized(validate_approval),
     )
 
     workflow.add_node(
         "await_human_approval",
-        await_human_approval,
+        synchronized(await_human_approval),
     )
 
     workflow.add_edge(START, "validate_approval")

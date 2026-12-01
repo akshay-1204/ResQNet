@@ -23,6 +23,7 @@ env/
 *.pfx
 <owner-private-token-file>
 secrets.json
+**/.streamlit/secrets.toml
 
 # Local databases
 *.db
@@ -62,3 +63,10 @@ API'S_DATA.TXT
 app/test_documents/
 test_documents/
 tests/sample.pdf
+
+# Local database exports and editor backups
+*.dump
+*.backup
+*.sql
+*.sql.gz
+*.bak

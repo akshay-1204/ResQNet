@@ -16,6 +16,7 @@ ApprovalStatus = Literal[
     "PENDING",
     "APPROVED",
     "REJECTED",
+    "EXPIRED",
 ]
 
 ALLOWED_ROLES = {
@@ -108,6 +109,11 @@ def verify_workflow_approval(
             )
 
         return "PENDING"
+
+    if approval.decision == "EXPIRED":
+        if approval.approved_by is not None or approval.decided_at is None:
+            raise ValueError("Expired approval has inconsistent metadata")
+        return "EXPIRED"
 
     if approval.decision not in ("APPROVED", "REJECTED"):
         raise ValueError("Unsupported approval decision")

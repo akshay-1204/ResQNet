@@ -52,6 +52,13 @@ class Organization(Base):
     documents = relationship("Document", back_populates="organization")
 
 
+class OrganizationApplicant(Base):
+    """Associate one applicant with the organization submitted for review."""
+    __tablename__ = "organization_applicants"
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=False, unique=True)
+
+
 # 3. CITIZENS
 
 class Citizen(Base):

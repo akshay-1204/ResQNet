@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.database.db import get_db
-from app.models.models import Organization
+from app.models.models import Organization, OrganizationApplicant
 
 from app.schemas.organization import (
     OrganizationCreate,
@@ -45,6 +45,12 @@ def create_organization(
     )
 ):
 
+    if current_user.role.upper() == "ORGANIZATION":
+        applicant = db.get(OrganizationApplicant, current_user.id)
+        owned = db.get(Organization, applicant.organization_id) if applicant else None
+        if not owned or owned.verification_status != "VERIFIED":
+            raise HTTPException(status_code=403, detail="Verified organization account required")
+
     organization = Organization(
         **payload.model_dump()
     )
@@ -75,6 +81,15 @@ def get_organizations(
 ):
 
     return db.query(Organization).all()
+
+
+@router.get("/me", response_model=OrganizationResponse)
+def get_my_organization(db: Session = Depends(get_db), current_user=Depends(require_roles("ORGANIZATION"))):
+    applicant = db.get(OrganizationApplicant, current_user.id)
+    organization = db.get(Organization, applicant.organization_id) if applicant else None
+    if not organization:
+        raise HTTPException(status_code=404, detail="Organization application not found")
+    return organization
 
 
 # 3. GET ORGANIZATION BY ID

@@ -1,0 +1,55 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.models.models import DocumentChunk
+from test_relief_status_protection import status_context
+
+
+def test_document_upload_process_search_and_answer(status_context, monkeypatch, tmp_path):
+    """Exercise real endpoints and pgvector with controlled provider responses."""
+    db = status_context["db"]
+    vector = [1.0] + [0.0] * 2047
+    monkeypatch.setattr("app.api.routes.documents.UPLOAD_DIRECTORY", tmp_path)
+    monkeypatch.setattr(
+        "app.services.document_processing_service.generate_document_embeddings",
+        lambda texts: [vector for _ in texts],
+    )
+    monkeypatch.setattr("app.services.retrieval_service.generate_query_embedding", lambda query: vector)
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+        create=lambda **kwargs: SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Controlled test answer [1]."))])
+    )))
+    monkeypatch.setattr("app.services.rag_service.get_nvidia_client", lambda: fake_client)
+    pdf = (Path(__file__).parent / "fixtures" / "synthetic_relief_policy.pdf").read_bytes()
+
+    with TestClient(app) as client:
+        response = client.post("/documents/upload", files={"file": ("sample.pdf", pdf, "application/pdf")},
+                               data={"document_name": "MVP test document", "document_type": "POLICY", "access_level": "INTERNAL"})
+        assert response.status_code == 201, response.text
+        document_id = response.json()["id"]
+        processed = client.post(f"/documents/{document_id}/process")
+        assert processed.status_code == 200, processed.text
+        assert processed.json()["chunks_created"] > 0
+        legacy_chunk = DocumentChunk(document_id=document_id, chunk_content="Legacy model text",
+                                     embedding=vector, page_number=1, chunk_metadata={"embedding_model": "other-model"})
+        db.add(legacy_chunk)
+        db.flush()
+        assert db.query(DocumentChunk).filter_by(document_id=document_id).count() > 0
+
+        search = client.post("/rag/search", json={"query": "relief", "document_id": document_id})
+        assert search.status_code == 200, search.text
+        assert search.json()["total_results"] > 0
+        assert all(item["document_id"] == document_id for item in search.json()["results"])
+        assert all(item["chunk_id"] != legacy_chunk.id for item in search.json()["results"])
+
+        answer = client.post("/rag/ask", json={"question": "What does this document say?", "document_id": document_id})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["answer"] == "Controlled test answer [1]."
+        assert answer.json()["sources"][0]["document_id"] == document_id
+
+        with open(Path(__file__).parent / "fixtures" / "synthetic_relief_policy.pdf", "rb") as sample:
+            forbidden_upload = client.post("/documents/upload", files={"file": ("bad.txt", sample, "text/plain")},
+                                           data={"document_name": "Bad", "document_type": "POLICY", "access_level": "INTERNAL"})
+        assert forbidden_upload.status_code == 400

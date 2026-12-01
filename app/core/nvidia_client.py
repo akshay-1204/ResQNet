@@ -12,7 +12,7 @@ load_dotenv()
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 # Embedding model
-NVIDIA_MODEL = "nvidia/nemotron-3-embed-1b"
+NVIDIA_MODEL = os.getenv("NVIDIA_EMBEDDING_MODEL", "nvidia/nemotron-3.5-embed-1b")
 
 # Chat model
 NVIDIA_CHAT_MODEL = os.getenv(

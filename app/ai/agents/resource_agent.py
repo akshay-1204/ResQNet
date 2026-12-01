@@ -51,6 +51,10 @@ def build_resource_graph(db: Session):
 
         assistance = request.assistance_type
 
+        # Older citizen forms stored one category as a string.
+        if isinstance(assistance, str):
+            assistance = [assistance]
+
         # The existing application stores assistance as JSON.
         # Validate its structure instead of guessing categories.
         if not isinstance(assistance, list):

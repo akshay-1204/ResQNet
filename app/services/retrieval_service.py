@@ -12,6 +12,7 @@ from app.models.models import (
 from app.services.embedding_service import (
     generate_query_embedding
 )
+from app.core.nvidia_client import NVIDIA_MODEL
 
 
 def retrieve_relevant_chunks(
@@ -119,7 +120,8 @@ def retrieve_relevant_chunks(
             DocumentChunk.document_id == Document.id
         )
         .filter(
-            Document.id.in_(authorized_documents)
+            Document.id.in_(authorized_documents),
+            DocumentChunk.chunk_metadata["embedding_model"].astext == NVIDIA_MODEL,
         )
     )
 
