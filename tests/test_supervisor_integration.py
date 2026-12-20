@@ -174,7 +174,7 @@ def test_real_supervisor_workflow_is_read_only(supervisor_context):
     assert result.notification_sent is False
 
     assert result.allocation.resources == []
-    assert "requested_quantities" in result.missing_information
+    assert "policy_evidence" in result.missing_information
 
     db.expire_all()
 

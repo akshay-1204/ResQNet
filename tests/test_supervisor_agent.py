@@ -36,6 +36,7 @@ def make_db(role="RELIEF_COORDINATOR", active=True):
         people_count=5,
         status="SUBMITTED",
         location="Test Location",
+        contact_phone=None,
         latitude=None,
         longitude=None,
         location_uncertain=True,

@@ -103,6 +103,7 @@ def mock_agent_results():
                 volunteer_id=20,
                 public_reference_id="RSQ-VOL-QA-000020",
                 available_capacity=1,
+                active_assignments=0,
                 reason="Verified available volunteer",
             )
         ],
