@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg18@sha256:b5e31ee64e571957d1835530b98a6d6b8651fea722209e819f2c0d76d487c561
+        image: pgvector/pgvector:0.8.7-pg18@sha256:2547711f871f5d4c02b2dfc7ff86f3eddc438d00a23854cd449513f4ef1af79b
         env:
           POSTGRES_DB: resqnet_ci_app_db
           POSTGRES_USER: postgres
