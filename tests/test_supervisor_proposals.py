@@ -143,6 +143,7 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
         vehicle_type="Van", seating_capacity=6,
         availability_status="AVAILABLE", operational_status="OPERATIONAL",
         verification_status="VERIFIED", volunteer_id=volunteer.id,
+        latitude=17.385, longitude=78.4867,
     )
     db.add(vehicle)
     db.flush()

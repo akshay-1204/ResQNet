@@ -1,5 +1,5 @@
-from pathlib import Path
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -88,7 +88,13 @@ def test_document_upload_process_search_and_answer(status_context, monkeypatch, 
         assert answer.json()["answer"] == "Controlled test answer [1]."
         assert answer.json()["sources"][0]["document_id"] == document_id
 
-        with open(Path(__file__).parent / "fixtures" / "synthetic_relief_policy.pdf", "rb") as sample:
-            forbidden_upload = client.post("/documents/upload", files={"file": ("bad.txt", sample, "text/plain")},
-                                           data={"document_name": "Bad", "document_type": "POLICY", "access_level": "INTERNAL"})
+        forbidden_upload = client.post(
+            "/documents/upload",
+            files={"file": ("bad.txt", b"not a supported document", "text/plain")},
+            data={
+                "document_name": "Bad",
+                "document_type": "POLICY",
+                "access_level": "INTERNAL",
+            },
+        )
         assert forbidden_upload.status_code == 400
