@@ -21,7 +21,7 @@ def mock_intake_provider(monkeypatch):
     )
 
 
-def make_eligible_test_volunteer(context, suffix):
+def make_eligible_test_volunteer(context, suffix, *, skill="SHELTER"):
     """Complete the isolated manual review through the supported test API."""
     db = context["db"]
     suffix = str(suffix)
@@ -40,9 +40,8 @@ def make_eligible_test_volunteer(context, suffix):
         created = client.post(
             "/volunteers/",
             json={
-                # The synthetic request is for shelter support. Matching
-                # requires an explicitly declared matching skill.
-                "skills": ["SHELTER"],
+                # Matching requires an explicitly declared relevant skill.
+                "skills": [skill],
                 "training_details": "Synthetic test-only training profile",
                 "operational_areas": ["Test District"],
             },
@@ -116,7 +115,7 @@ def make_eligible_test_volunteer(context, suffix):
                 },
                 "available_from": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
                 "available_until": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat(),
-                "skills": ["SHELTER"],
+                "skills": [skill],
                 "capacity": 1,
             },
         )
@@ -129,6 +128,16 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
     mock_intake_provider(monkeypatch)
     context = supervisor_context
     db = context["db"]
+    # This scenario includes a vehicle, so use a transport request category.
+    # V2 matching correctly excludes vehicles for shelter-only requests.
+    from app.models.models import DisasterEvent, ReliefRequest
+    request = db.get(ReliefRequest, context["request_id"])
+    disaster = db.get(DisasterEvent, context["disaster_id"])
+    request.assistance_type = ["EVACUATION"]
+    disaster.supported_relief_categories = [
+        *disaster.supported_relief_categories, "EVACUATION",
+    ]
+    db.flush()
     shelter = Shelter(
         name="Proposal test shelter", address="Test address",
         manager_id=context["coordinator"].id, total_capacity=20,
@@ -138,7 +147,9 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
     )
     db.add(shelter)
     db.flush()
-    volunteer_user, volunteer = make_eligible_test_volunteer(context, shelter.id)
+    volunteer_user, volunteer = make_eligible_test_volunteer(
+        context, shelter.id, skill="EVACUATION",
+    )
     vehicle = Vehicle(
         vehicle_type="Van", seating_capacity=6,
         availability_status="AVAILABLE", operational_status="OPERATIONAL",
