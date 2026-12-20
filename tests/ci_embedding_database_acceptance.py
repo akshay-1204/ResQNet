@@ -10,6 +10,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
+# Running this file by path makes tests/ the initial import directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 BASE = make_url(os.environ["DATABASE_URL"])
 EXPECTED_PORT = int(os.environ["RESQNET_CI_DATABASE_PORT"])

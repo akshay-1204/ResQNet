@@ -86,6 +86,11 @@ jobs:
           generated["RESQNET_MIGRATION_DATABASE_URL"] = generated["DATABASE_URL"]
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as environment:
               for name, value in generated.items():
+                  if name in {
+                      "JWT_SECRET_KEY", "APP_HMAC_KEY", "MFA_ENCRYPTION_KEY",
+                      "RECOVERY_CODE_HMAC_KEY", "RESQNET_CI_DATABASE_NONCE",
+                  }:
+                      print(f"::add-mask::{value}")
                   environment.write(f"{name}={value}\n")
           PY
 
