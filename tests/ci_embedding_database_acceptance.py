@@ -289,7 +289,11 @@ if not query_profiles or any(
 ):
     raise SystemExit("EMBEDDING_RETRIEVAL=FAIL; query profile mismatch")
 calls = []
-retrieval_service.generate_query_embedding = lambda *args, **kwargs: calls.append(True) or v1
+def tracking_query(query, *, profile=None, db=None):
+    calls.append(True)
+    query_profiles.append(profile)
+    return v1
+retrieval_service.generate_query_embedding = tracking_query
 incomplete = retrieval_service.retrieve_relevant_chunks(
     session, "synthetic policy", admin, document_id=partial_doc.id, top_k=5
 )
