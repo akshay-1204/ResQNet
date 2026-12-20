@@ -22,6 +22,7 @@ from app.models.models import (
     DisasterEvent,
     ReliefRequest,
     ApprovalRequest,
+    AdminMFACredential,
 )
 
 from app.ai.workflows.approval_gate import (
@@ -61,7 +62,9 @@ def approval_gate_context():
                     email=f"gate-coord-{suffix}@example.com",
                     phone=f"91{int(suffix[:8], 16) % 100000000:08d}",
                     hashed_password="test-only",
-                    role="RELIEF_COORDINATOR",
+                    # Critical allocation approval is an Administrator-only
+                    # operation and also requires a confirmed MFA record.
+                    role="ADMIN",
                     is_active=True,
                 )
 
@@ -75,6 +78,14 @@ def approval_gate_context():
                 )
 
                 db.add_all([coordinator, citizen_user])
+                db.flush()
+
+                db.add(AdminMFACredential(
+                    user_id=coordinator.id,
+                    secret_ciphertext="test-only-encrypted-placeholder",
+                    confirmed_at=datetime.now(timezone.utc),
+                    recovery_code_digests=[],
+                ))
                 db.flush()
 
                 citizen = Citizen(

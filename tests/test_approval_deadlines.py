@@ -16,6 +16,10 @@ def controlled_proposal(ctx, monkeypatch):
                                    resources=[], recommendation_summary="Review"),
         model_dump=lambda **kwargs: {"summary": "Controlled recommendation"},
     )
+    monkeypatch.setattr(
+        "app.api.routes.supervisor.analyze_supervisor_request",
+        lambda **kwargs: recommendation,
+    )
     monkeypatch.setattr("app.api.routes.supervisor.analyze_supervisor_request", lambda **kwargs: recommendation)
 
 

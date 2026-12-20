@@ -12,7 +12,14 @@ def test_document_upload_process_search_and_answer(status_context, monkeypatch, 
     """Exercise real endpoints and pgvector with controlled provider responses."""
     db = status_context["db"]
     vector = [1.0] + [0.0] * 2047
-    monkeypatch.setattr("app.api.routes.documents.UPLOAD_DIRECTORY", tmp_path)
+    from app.services.knowledge_service import create_policy_document
+
+    monkeypatch.setattr(
+        "app.api.routes.documents.create_policy_document",
+        lambda db, **kwargs: create_policy_document(
+            db, **kwargs, storage_root=tmp_path
+        ),
+    )
     monkeypatch.setattr(
         "app.services.document_processing_service.generate_document_embeddings",
         lambda texts: [vector for _ in texts],

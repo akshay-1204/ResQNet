@@ -31,6 +31,7 @@ def make_test_db(
             disaster_id=2,
             people_count=5,
             status="SUBMITTED",
+            location_zone="RED",
             assistance_type=["FOOD"],
             resource_requirements={},
             public_reference_id="RSQ-REQ-QA-000001",

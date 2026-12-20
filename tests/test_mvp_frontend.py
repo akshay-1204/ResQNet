@@ -19,7 +19,7 @@ def test_admin_page_renders_with_api_data(monkeypatch):
     page.session_state["user"] = {"role": "ADMIN"}
     page.run(timeout=15)
     assert not page.exception
-    assert any("Administration" in title.value for title in page.title)
+    assert any("Citizens, volunteers and organizations" in title.value for title in page.title)
 
 
 def test_document_page_renders_with_api_data(monkeypatch):
@@ -30,4 +30,4 @@ def test_document_page_renders_with_api_data(monkeypatch):
     page.session_state["user"] = {"role": "RELIEF_COORDINATOR"}
     page.run()
     assert not page.exception
-    assert any("Documents" in title.value for title in page.title)
+    assert any("Official knowledge base" in title.value for title in page.title)

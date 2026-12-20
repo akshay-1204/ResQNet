@@ -145,7 +145,13 @@ def test_location_langgraph_workflow():
 
                     # TEST 4: Structured result.
                     assert isinstance(result, LocationResult)
-                    assert result.missing_information == []
+                    # This fixture has no reviewed disaster-zone snapshot or
+                    # explicit eligibility review, so the workflow must keep
+                    # that prerequisite visible instead of claiming a full
+                    # geographic validation.
+                    assert result.missing_information == [
+                        "authorized_eligibility_review"
+                    ]
 
                     print("LangGraph structured output: PASS")
 
