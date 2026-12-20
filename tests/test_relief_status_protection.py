@@ -11,6 +11,7 @@ from app.database.database import engine
 from app.database.db import get_db
 from app.core.dependencies import get_current_user
 from app.models.models import (
+    AffectedArea,
     User,
     Citizen,
     DisasterEvent,
@@ -78,10 +79,32 @@ def status_context():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    latitude=17.385,
+                    longitude=78.4867,
+                    red_radius_km=5,
+                    yellow_radius_km=10,
+                    green_radius_km=20,
                     supported_relief_categories=["FOOD", "WATER", "RESCUE", "SHELTER"],
                 )
                 db.add(disaster)
                 db.flush()
+
+                db.add(AffectedArea(
+                    disaster_id=disaster.id,
+                    name="Synthetic test area",
+                    severity="HIGH",
+                    state="Test State",
+                    district="Test District",
+                    city="Test City",
+                    status="ACTIVE",
+                    created_by_id=coordinator.id,
+                ))
+                db.flush()
+                from app.services.disaster_operations import configuration_snapshot
+                configuration_snapshot(
+                    db, disaster, coordinator.id,
+                    "Synthetic regression fixture zone configuration",
+                )
 
                 relief_request = ReliefRequest(
                     citizen_id=citizen.id,

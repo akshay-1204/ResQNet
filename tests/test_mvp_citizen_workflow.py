@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -18,11 +19,20 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
     disaster_id = db.get(ReliefRequest, ctx["request_id"]).disaster_id
     shelter = Shelter(name="MVP integration shelter", address="Test location",
                       manager_id=ctx["coordinator"].id, total_capacity=100,
-                      current_occupancy=0, status="ACTIVE", latitude=17.38, longitude=78.48)
+                      current_occupancy=0, status="ACTIVE", operationally_suitable=True,
+                      latitude=17.38, longitude=78.48)
     db.add(shelter)
     db.flush()
     suffix = uuid4().hex[:10]
     monkeypatch.setattr("app.api.routes.users.send_welcome_email", lambda *args: True)
+    from app.schemas.intake import IntakeResult
+    monkeypatch.setattr(
+        "app.api.routes.supervisor.analyze_emergency_request",
+        lambda *args, **kwargs: IntakeResult(
+            location="Test location", people_count=3,
+            assistance_required=["SHELTER"], priority="MEDIUM",
+        ),
+    )
     original_override = app.dependency_overrides.pop(get_current_user, None)
     try:
         with TestClient(app) as client:
@@ -40,6 +50,9 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
                 "disaster_id": disaster_id, "description": "Test group needs shelter",
                 "location": "Test location", "people_count": 3, "assistance_type": assistance_type,
                 "latitude": 17.38, "longitude": 78.48,
+                "location_accuracy_m": 10, "location_source": "BROWSER_GPS",
+                "location_confirmed": True, "location_captured_at": datetime.now(timezone.utc).isoformat(),
+                "state": "Test State", "district": "Test District", "city": "Test City",
             })
             assert request.status_code == 201, request.text
             request_id = request.json()["id"]

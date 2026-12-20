@@ -92,8 +92,17 @@ def mock_agent_results():
                 resource_id=50,
                 resource_name="Drinking Water",
                 unit="bottles",
+                category="WATER",
+                available_quantity=100,
+                reserved_quantity=0,
+                dispatched_quantity=0,
+                damaged_quantity=0,
+                availability_checked_at=None,
+                offer_id=60,
             )
         ],
+        vehicle_candidates=[],
+        ngo_candidates=[],
     )
 
     volunteer_result = SimpleNamespace(

@@ -11,6 +11,7 @@ from app.database.database import engine
 from app.database.db import get_db
 from app.core.dependencies import get_current_user
 from app.models.models import (
+    AffectedArea,
     User,
     Citizen,
     DisasterEvent,
@@ -68,10 +69,30 @@ def test_context():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    latitude=17.385,
+                    longitude=78.4867,
+                    red_radius_km=5,
+                    yellow_radius_km=10,
+                    green_radius_km=20,
                     supported_relief_categories=["FOOD"],
                 )
                 db.add(disaster)
                 db.flush()
+                db.add(AffectedArea(
+                    disaster_id=disaster.id,
+                    name="Synthetic notification test area",
+                    severity="HIGH",
+                    state="Test State",
+                    district="Test District",
+                    city="Test City",
+                    created_by_id=user.id,
+                ))
+                db.flush()
+                from app.services.disaster_operations import configuration_snapshot
+                configuration_snapshot(
+                    db, disaster, user.id,
+                    "Synthetic notification regression fixture",
+                )
 
                 def override_get_db():
                     yield db
@@ -114,6 +135,13 @@ def request_payload(disaster_id):
         "assistance_type": ["FOOD"],
         "latitude": 17.385,
         "longitude": 78.4867,
+        "location_accuracy_m": 10,
+        "location_source": "BROWSER_GPS",
+        "location_confirmed": True,
+        "location_captured_at": datetime.now(timezone.utc).isoformat(),
+        "state": "Test State",
+        "district": "Test District",
+        "city": "Test City",
     }
 
 
