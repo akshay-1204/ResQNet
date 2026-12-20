@@ -9,6 +9,9 @@ from test_relief_status_protection import status_context
 
 
 def test_failed_email_can_be_retried_without_resending_success(status_context, monkeypatch):
+    # The endpoint's delivery function is replaced below, so this test checks
+    # SMTP status transitions rather than the global CI capture transport.
+    monkeypatch.setenv("RESQNET_EMAIL_TRANSPORT", "SMTP")
     db = status_context["db"]
     coordinator = status_context["coordinator"]
     notification = Notification(
