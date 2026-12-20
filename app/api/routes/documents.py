@@ -1,4 +1,6 @@
 import json
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
@@ -9,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, require_roles
 from app.database.db import get_db
-from app.models.models import Document, DocumentChunk, DocumentVersion, IngestionJob, User
+from app.models.models import (AuditLog, Document, DocumentChunk, DocumentEmbeddingSet,
+                               DocumentVersion, EmbeddingProviderSetting, IngestionJob, User)
 from app.schemas.document import DocumentResponse, DocumentUpdate, DocumentChunkResponse
 from app.schemas.knowledge import KnowledgeMetadata, DocumentMetadataUpdate, EmbeddingProviderUpdate
 from app.services.document_security import (
@@ -23,6 +26,7 @@ from app.services.knowledge_service import (
     restore_archived_policy_for_review, authorized_document_stats, reembed_document_version,
 )
 from app.services.embedding_catalog import lock_embedding_profile
+from app.services.embedding_service import EmbeddingProfile, get_embedding_profile, provider_health
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 DOCUMENT_MEDIA_TYPES = {
