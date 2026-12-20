@@ -208,7 +208,9 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
         assert shelter.current_occupancy == 0
         assert shelter.reserved_occupancy == 5
         db.refresh(volunteer)
-        assert volunteer.availability_status == "ON_DUTY"
+        # Approval creates the assignment but does not dispatch it. Volunteer
+        # status changes to ON_DUTY only at the separate dispatch step.
+        assert volunteer.availability_status == "AVAILABLE"
         db.refresh(vehicle)
         # Allocation reserves and locks the vehicle; dispatch is the operation
         # that changes it to IN_USE.
