@@ -19,7 +19,7 @@ from app.services.pdf_service import extract_text_from_pdf
 from app.services.docx_service import extract_text_from_docx
 from app.services.chunking_service import chunk_document_pages
 from app.services.embedding_service import (EmbeddingProviderError, generate_document_embeddings, get_embedding_profile, validate_embedding)
-from app.services.embedding_catalog import (complete_set, get_or_create_set, lock_embedding_profile, mark_set_progress, store_vector, vector_for_chunk)
+from app.services.embedding_catalog import (complete_set, get_or_create_set, hold_embedding_profile_lock, lock_embedding_profile, mark_set_progress, store_vector, vector_for_chunk)
 
 
 def _require_admin_actor(db: Session, user_id: int) -> User:
@@ -383,6 +383,13 @@ def retry_ingestion(db: Session, job_id: int, *, actor_user_id: int) -> Ingestio
 
 
 def reembed_document_version(db: Session, document_id: int, version_id: int, *, actor_user_id: int, target_profile=None) -> dict:
+    with hold_embedding_profile_lock(db):
+        return _reembed_document_version_locked(
+            db, document_id, version_id, actor_user_id=actor_user_id, target_profile=target_profile
+        )
+
+
+def _reembed_document_version_locked(db: Session, document_id: int, version_id: int, *, actor_user_id: int, target_profile=None) -> dict:
     """Create/resume one complete provider-specific set without changing citations."""
     actor = _require_admin_actor(db, actor_user_id)
     version = (db.query(DocumentVersion).filter_by(id=version_id, document_id=document_id)

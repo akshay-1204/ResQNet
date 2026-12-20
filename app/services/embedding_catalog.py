@@ -1,5 +1,6 @@
 """Transactional persistence helpers for complete versioned embedding spaces."""
 from datetime import datetime, timezone
+from contextlib import contextmanager
 
 from sqlalchemy import func, text
 
@@ -11,6 +12,28 @@ def lock_embedding_profile(db) -> None:
     """Serialize provider selection with policy activation in PostgreSQL."""
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": 0x52455351454D42})
+
+
+@contextmanager
+def hold_embedding_profile_lock(db):
+    """Hold the shared profile lock across re-embedding's per-batch commits."""
+    engine = db.get_bind()
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    connection = engine.connect()
+    lock_key = 0x52455351454D42
+    acquired = False
+    try:
+        connection.execute(text("SELECT pg_advisory_lock(:lock_key)"), {"lock_key": lock_key})
+        acquired = True
+        yield
+    finally:
+        try:
+            if acquired:
+                connection.execute(text("SELECT pg_advisory_unlock(:lock_key)"), {"lock_key": lock_key})
+        finally:
+            connection.close()
 
 
 def get_or_create_set(db, version_id: int, profile: EmbeddingProfile, expected_chunks: int) -> DocumentEmbeddingSet:

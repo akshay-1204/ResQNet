@@ -12,7 +12,7 @@ from app.services.embedding_service import (
     provider_health,
     validate_embedding,
 )
-from app.services.embedding_catalog import lock_embedding_profile
+from app.services.embedding_catalog import hold_embedding_profile_lock, lock_embedding_profile
 
 
 def _vector(size=EMBEDDING_DIMENSION):
@@ -161,3 +161,30 @@ def test_embedding_profile_lock_is_shared_only_on_postgresql(dialect):
         assert "pg_advisory_xact_lock" in session.calls[0][0]
     else:
         assert session.calls == []
+
+
+def test_reembedding_profile_lock_is_held_until_all_batches_finish():
+    events = []
+
+    class Connection:
+        def execute(self, statement, parameters):
+            events.append("lock" if "pg_advisory_lock(" in str(statement) else "unlock")
+
+        def close(self):
+            events.append("close")
+
+    class Engine:
+        class Dialect:
+            name = "postgresql"
+        dialect = Dialect()
+
+        def connect(self):
+            return Connection()
+
+    class Session:
+        def get_bind(self):
+            return Engine()
+
+    with hold_embedding_profile_lock(Session()):
+        events.append("batch")
+    assert events == ["lock", "batch", "unlock", "close"]
