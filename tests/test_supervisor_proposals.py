@@ -192,7 +192,15 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
             )
         assert decision.status_code == 200, decision.text
         assert client.get(f"/approvals/{proposal['id']}/workflow").json()["status"] == "APPROVED"
-        assert client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "APPROVED"}).status_code == 409
+        # Repeating the same approved decision is idempotent once its
+        # transactionally linked allocation exists.
+        repeated_decision = client.patch(
+            f"/approvals/{proposal['id']}/decision",
+            json={"decision": "APPROVED"},
+        )
+        assert repeated_decision.status_code == 200, repeated_decision.text
+        from app.models.models import Allocation
+        assert db.query(Allocation).filter_by(approval_request_id=proposal["id"]).count() == 1
         allocation = client.post("/allocations/", json=allocation_payload)
         assert allocation.status_code == 200, allocation.text
         assert allocation.json()["id"]
