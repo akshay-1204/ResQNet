@@ -7,9 +7,8 @@ from datetime import datetime, timezone
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
-from app.models.models import DisasterEvent, Document, DocumentChunk, DocumentVersion, ReliefRequest, User
-from app.services.embedding_service import generate_query_embedding
-from app.core.nvidia_client import NVIDIA_MODEL
+from app.models.models import (DisasterEvent, Document, DocumentChunk, DocumentChunkEmbedding, DocumentEmbeddingSet, DocumentVersion, ReliefRequest, User)
+from app.services.embedding_service import generate_query_embedding, get_embedding_profile
 from app.core.safe_tracing import record_metric, traced
 
 PUBLIC_ROLES = {"CITIZEN", "VOLUNTEER", "NGO", "ADMIN", "RELIEF_COORDINATOR"}
@@ -189,15 +188,32 @@ def retrieve_relevant_chunks(
 
     if document_id is not None and not authorized_docs.first():
         raise PermissionError("Document not found or access denied")
+    profile = get_embedding_profile(db)
+    actual_vector_count = (
+        db.query(func.count(DocumentChunkEmbedding.id))
+        .filter(DocumentChunkEmbedding.embedding_set_id == DocumentEmbeddingSet.id)
+        .correlate(DocumentEmbeddingSet).scalar_subquery()
+    )
     base = (
         db.query(DocumentChunk, Document, DocumentVersion)
         .join(Document, Document.id == DocumentChunk.document_id)
         .join(DocumentVersion, DocumentVersion.id == DocumentChunk.document_version_id)
+        .join(DocumentEmbeddingSet, DocumentEmbeddingSet.document_version_id == DocumentVersion.id)
+        .join(DocumentChunkEmbedding, and_(
+            DocumentChunkEmbedding.embedding_set_id == DocumentEmbeddingSet.id,
+            DocumentChunkEmbedding.document_chunk_id == DocumentChunk.id,
+        ))
         .filter(
             DocumentVersion.id.in_(authorized_docs),
             DocumentVersion.processing_status == "COMPLETED",
             DocumentChunk.document_version_id == DocumentVersion.id,
-            DocumentChunk.chunk_metadata["embedding_model"].astext == NVIDIA_MODEL,
+            DocumentEmbeddingSet.status == "READY",
+            DocumentEmbeddingSet.provider == profile.provider,
+            DocumentEmbeddingSet.model == profile.model,
+            DocumentEmbeddingSet.dimensions == profile.dimensions,
+            DocumentEmbeddingSet.expected_chunks == DocumentEmbeddingSet.embedded_chunks,
+            DocumentChunkEmbedding.dimensions == profile.dimensions,
+            actual_vector_count == DocumentEmbeddingSet.expected_chunks,
         )
     )
     if not (include_inactive and role == "ADMIN"):
@@ -208,8 +224,8 @@ def retrieve_relevant_chunks(
     if not base.with_entities(DocumentChunk.id).first():
         return []
     safe_query = redact_sensitive_query(query.strip(), context["sensitive_values"])[:2000]
-    query_embedding = generate_query_embedding(safe_query)
-    cosine_distance = DocumentChunk.embedding.cosine_distance(query_embedding)
+    query_embedding = generate_query_embedding(safe_query, profile=profile)
+    cosine_distance = DocumentChunkEmbedding.embedding.cosine_distance(query_embedding)
     scored = base.add_columns(cosine_distance.label("distance"))
     # Exact vector ranking is kept as the primary retrieval path. PostgreSQL
     # full-text candidates add a bounded keyword signal for policy numbers.

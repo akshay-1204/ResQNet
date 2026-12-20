@@ -2364,3 +2364,15 @@ Existing verified local revision evidence is: `resqnet_db` at `d71a6c4f208e`; `r
 The owner approved removal of `app/core/reset_test_admin_password.py`, `tests/create_tables.py`, and the helper-specific test. Their original Git objects remain in the encrypted private pre-sanitization backup and existing history. Forty useful regression test modules and the synthetic PDF fixture were restored. Static syntax, local-import and database-target scans passed; no tests were executed. The 12-revision current chain has one head, and the four historical migrations are archived outside the active directory. No automatic legacy upgrade is supported; external installations remain unknown.
 
 A current-user DPAPI-encrypted Git bundle was created and verified. A separate sanitized history copy was prepared locally; source references remain unchanged, and no force-push or publication was performed. The private staging manifest is recorded outside Git. The remaining publication decision is owner review of the sanitized candidate and approval of a coordinated force-push.
+
+
+## Embedding provider resilience integration
+
+The selective integration branch adds the additive e40f92c7186b provider-space
+migration after d71a6c4f208e, a centralized NVIDIA-default/Gemini-optional embedding
+interface, administrator-controlled provider selection and re-embedding, complete-set
+retrieval checks, safe provider health categories, and Streamlit provider status
+controls. Existing chat configuration and 2048-dimensional vector storage remain
+unchanged. These changes are under isolated acceptance testing in this branch; do not
+describe them as production or hosted-CI accepted until the integrated suite and
+GitHub Actions complete successfully.

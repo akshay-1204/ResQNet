@@ -1901,3 +1901,36 @@ at `f42a1bc23456`. The current 12-revision chain and its one head remain
 unchanged. A legacy-stamped database is not automatically compatible: inspect
 its version and schema, do not run the current migration or stamp the current
 head, and require a separately reviewed and tested bridge before upgrading.
+
+
+## Embedding provider operation
+
+NVIDIA remains the default embedding provider. Gemini is optional and requires its own
+credential; never put provider credentials in source control. Ingestion and query
+retrieval use one configured profile and the existing 2048-dimensional vectors. The
+administrator provider switch is permitted only after every active policy version has
+a complete matching provider/model embedding set. Cross-provider fallback is disabled.
+
+Use the Administrator Knowledge Base to create or resume a target-provider embedding
+set, inspect its READY status and counts, then switch the profile. Original files,
+versions, legacy NVIDIA vectors, source locators and citations are retained. Incomplete
+sets remain unavailable to retrieval. A failed ingestion may be retried from the same
+Administrator page after correcting the provider issue.
+
+For a content-free health classification, run
+python -m app.services.embedding_health. This checks configuration only. The optional
+--probe sends a synthetic provider request and may incur provider usage; use it only
+when explicitly approved. A degraded embedding provider does not disable manual
+disaster-response operations.
+
+After changing provider credentials or runtime configuration, reload the affected
+application process/container using the normal deployment procedure. Never place a
+live key in a command line, log, issue or diagnostic output. Reload FastAPI and
+Streamlit after changing container environment settings; the existing chat model
+configuration is separate and unchanged.
+
+Migration e40f92c7186b adds provider-scoped sidecar vectors and settings without
+changing vector(2048). It backfills only complete historical NVIDIA sets with known
+model metadata. Downgrade is refused if provider settings or non-legacy runtime sets
+would be discarded. Run migrations only against a verified disposable or approved
+deployment target using RESQNET_MIGRATION_DATABASE_URL explicitly.

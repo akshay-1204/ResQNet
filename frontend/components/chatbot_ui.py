@@ -197,7 +197,10 @@ def render_chatbot(role: str, user: dict) -> None:
                 if message.get("sender_type") == "ASSISTANT" and turn_id and st.button("Retry this turn", key=f"chat_retry_{turn_id}"):
                     with st.spinner("Retrying the same message…"):
                         _, retry_error = request_api("POST", f"/chat/conversations/{conversation_id}/messages/{turn_id}/retry", timeout=45)
-                    st.error(retry_error) if retry_error else st.rerun()
+                    if retry_error:
+                        st.error(retry_error)
+                    else:
+                        st.rerun()
             elif message.get("sender_type") == "ASSISTANT":
                 st.markdown(_safe_assistant_content(content))
             metadata = message.get("source_metadata") or {}

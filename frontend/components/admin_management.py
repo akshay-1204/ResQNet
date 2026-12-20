@@ -103,7 +103,10 @@ def render_admin_management() -> None:
                                 st.error("Confirm the witnessed check before recording it.")
                             else:
                                 _, phone_error = request_api("POST", "/identity/admin/manual-phone-verifications", payload={"public_reference_id": selected_org["public_reference_id"], "target": phone_target, "evidence_type": phone_evidence, "evidence_confirmed": True})
-                                st.error(phone_error) if phone_error else st.success("Manual phone-control evidence recorded.")
+                                if phone_error:
+                                    st.error(phone_error)
+                                else:
+                                    st.success("Manual phone-control evidence recorded.")
                                 if not phone_error: st.rerun()
                 if selected_org.get("verification_remarks"):
                     st.caption(f"Latest review note: {selected_org['verification_remarks']}")

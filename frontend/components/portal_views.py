@@ -343,7 +343,10 @@ def _citizen_requests() -> None:
             if details.get("status") in {"SUBMITTED", "PENDING", "PENDING_ANALYSIS", "MANUAL_REVIEW"}:
                 if st.button("Cancel this request", key=f"cancel_{ref}"):
                     result, cancel_error = request_api("POST", f"/relief-requests/reference/{ref}/cancel")
-                    st.error(cancel_error) if cancel_error else st.success("Request cancellation recorded.")
+                    if cancel_error:
+                        st.error(cancel_error)
+                    else:
+                        st.success("Request cancellation recorded.")
 
 
 def _notifications() -> None:
@@ -355,7 +358,10 @@ def _notifications() -> None:
     for row in rows:
         if not row.get("is_read") and st.button("Mark as read", key=f"notification_{row.get('id')}"):
             _, error = request_api("PATCH", f"/notifications/{row['id']}/read")
-            st.error(error) if error else st.rerun()
+            if error:
+                st.error(error)
+            else:
+                st.rerun()
 
 
 def _identity(role: str) -> None:
@@ -394,7 +400,10 @@ def _identity(role: str) -> None:
                     st.error("Consent and a clear purpose are required.")
                 else:
                     _, verify_error = request_api("POST", "/identity/verifications", payload={"identity_type": identity_type, "method": method, "purpose": purpose.strip(), "consent": True})
-                    st.error(verify_error) if verify_error else st.success("Verification request submitted for the configured provider or manual review.")
+                    if verify_error:
+                        st.error(verify_error)
+                    else:
+                        st.success("Verification request submitted for the configured provider or manual review.")
                     if not verify_error: st.rerun()
         with st.expander("Verify your phone number"):
             if st.button("Send phone verification code", key="start_phone_otp"):
@@ -530,7 +539,10 @@ def _admin_fraud_review() -> None:
             st.error("Enter a brief review reason of at least five characters.")
         else:
             _, review_error = request_api("PATCH", f"/relief-requests/admin/fraud-reviews/{selected['review_id']}", payload={"status": outcome, "remarks": remarks.strip()})
-            st.error(review_error) if review_error else st.success("Fraud review outcome recorded.")
+            if review_error:
+                st.error(review_error)
+            else:
+                st.success("Fraud review outcome recorded.")
             if not review_error: st.rerun()
     request_id = selected.get("request_id")
     if request_id:
@@ -544,7 +556,10 @@ def _admin_fraud_review() -> None:
                     st.error("Provide a priority justification of at least five characters.")
                 else:
                     _, priority_error = request_api("PATCH", f"/relief-requests/{request_id}/priority", payload={"priority": new_priority, "justification": reason.strip()})
-                    st.error(priority_error) if priority_error else st.success("Priority override recorded with justification.")
+                    if priority_error:
+                        st.error(priority_error)
+                    else:
+                        st.success("Priority override recorded with justification.")
 
 
 def _admin_emergency_reports() -> None:
@@ -573,7 +588,10 @@ def _admin_emergency_reports() -> None:
             submit = st.form_submit_button("Record review")
         if submit:
             _, update_error = request_api("PATCH", f"/emergency-reports/admin/{selected['id']}/status", payload={"status": target, "reason": reason.strip() or None})
-            st.error(update_error) if update_error else st.success("Emergency report review recorded.")
+            if update_error:
+                st.error(update_error)
+            else:
+                st.success("Emergency report review recorded.")
             if not update_error: st.rerun()
 
 
@@ -655,11 +673,17 @@ def _assignments() -> None:
                 if col.button(action.title(), key=f"assignment_{action}"):
                     decision = {"reason": "Unable to participate in this assignment."} if action == "decline" else {}
                     _, error = request_api("POST", f"/allocations/assignments/{assignment['id']}/{action}", payload=decision)
-                    st.error(error) if error else st.rerun()
+                    if error:
+                        st.error(error)
+                    else:
+                        st.rerun()
         if status == "ACCEPTED":
             if st.button("Start assignment", key=f"assignment_start_{assignment['id']}", type="primary"):
                 _, error = request_api("POST", f"/allocations/assignments/{assignment['id']}/start")
-                st.error(error) if error else st.rerun()
+                if error:
+                    st.error(error)
+                else:
+                    st.rerun()
         if status in {"ACCEPTED", "IN_PROGRESS"}:
             with st.form("assignment_progress"):
                 note = st.text_area("Progress note", max_chars=2000)
@@ -667,7 +691,10 @@ def _assignments() -> None:
                 submit = st.form_submit_button("Record progress")
             if submit:
                 result, error = request_api("POST", f"/allocations/assignments/{assignment['id']}/progress", payload={"progress_type": "BLOCKED" if blocked else "UPDATE", "note": note.strip(), "details": {}})
-                st.error(error) if error else st.success("Progress recorded.")
+                if error:
+                    st.error(error)
+                else:
+                    st.success("Progress recorded.")
 
 
 def _show_ngo_eligibility(organization: dict | None, error: str | None) -> bool:
@@ -715,7 +742,10 @@ def _ngo_operations(page: str) -> None:
                     submit = st.form_submit_button("Register stock")
                 if submit:
                     result, error = request_api("POST", "/inventory/me", payload={"organization_id": organization["id"], "resource_id": int(resource_id), "available_quantity": int(quantity), "storage_location": storage or "Unspecified"})
-                    st.error(error) if error else st.success("Inventory saved.")
+                    if error:
+                        st.error(error)
+                    else:
+                        st.success("Inventory saved.")
             with st.expander("Register a vehicle"):
                 with st.form("ngo_vehicle_create"):
                     kind = st.text_input("Vehicle type")
@@ -724,7 +754,10 @@ def _ngo_operations(page: str) -> None:
                     submit = st.form_submit_button("Register vehicle")
                 if submit:
                     result, error = request_api("POST", "/vehicles/", payload={"organization_id": organization.get("id"), "vehicle_type": kind.strip(), "seating_capacity": int(seats), "cargo_capacity_kg": cargo})
-                    st.error(error) if error else st.success("Vehicle registration submitted.")
+                    if error:
+                        st.error(error)
+                    else:
+                        st.success("Vehicle registration submitted.")
         else:
             st.info("Inventory and vehicle registration become available after all organization eligibility reviews are complete.")
     elif page == "Support offers":
@@ -816,7 +849,10 @@ def _ngo_operations(page: str) -> None:
                     st.write(f"Volunteer {row.get('volunteer_reference')} · {row.get('verification_status')} · {row.get('operational_readiness_status')}")
                     if st.button("Approve affiliation", key=f"approve_affiliation_{row['affiliation_id']}"):
                         _, approve_error = request_api("POST", f"/organizations/me/affiliations/{row['affiliation_id']}/approve")
-                        st.error(approve_error) if approve_error else st.success("Affiliation approved.")
+                        if approve_error:
+                            st.error(approve_error)
+                        else:
+                            st.success("Affiliation approved.")
                         if not approve_error: st.rerun()
 
 
@@ -851,7 +887,10 @@ def _admin_disasters() -> None:
         if submit:
             payload = {"event_name": name.strip(), "disaster_type": kind.strip(), "affected_location": location.strip(), "state": state.strip() or None, "district": district.strip() or None, "severity": severity, "description": description.strip() or None, "started_at": datetime.combine(started, datetime.min.time(), tzinfo=timezone.utc).isoformat(), "expected_end_at": datetime.combine(end_date, datetime.min.time(), tzinfo=timezone.utc).isoformat(), "supported_relief_categories": categories}
             result, error = request_api("POST", "/disasters/", payload=payload)
-            st.error(error) if error else st.success(f"Draft created · {result.get('public_reference_id', '')}")
+            if error:
+                st.error(error)
+            else:
+                st.success(f"Draft created · {result.get('public_reference_id', '')}")
     rows, error = get_collection("/disasters/")
     if error: st.warning(error); return
     if not rows: st.info("No disaster records are available."); return
@@ -883,7 +922,10 @@ def _admin_disasters() -> None:
             save_severity = st.form_submit_button("Update severity")
         if save_severity:
             _, error = request_api("PATCH", f"/disasters/{selected['id']}/severity", payload={"severity": severity})
-            st.error(error) if error else st.success("Severity updated.")
+            if error:
+                st.error(error)
+            else:
+                st.success("Severity updated.")
         with st.form(f"disaster_categories_{selected['id']}"):
             supported_categories = st.multiselect(
                 "Supported relief categories",
@@ -936,7 +978,10 @@ def _admin_disasters() -> None:
                 st.error("Enter the official instructions to publish.")
             else:
                 _, error = request_api("PATCH", f"/disasters/{selected['id']}/instructions", payload={"instructions": instructions.strip()})
-                st.error(error) if error else st.success("Emergency instructions published.")
+                if error:
+                    st.error(error)
+                else:
+                    st.success("Emergency instructions published.")
         with st.expander("Add an affected administrative area"):
             with st.form("disaster_affected_area"):
                 area_name = st.text_input("Area name")
@@ -953,7 +998,10 @@ def _admin_disasters() -> None:
             if add_area:
                 payload = {"name": area_name.strip(), "severity": area_severity, "state": area_state.strip(), "district": area_district.strip(), "city": area_city.strip() or None, "mandal": area_mandal.strip() or None, "village": area_village.strip() or None, "ward": area_ward.strip() or None, "locality": area_locality.strip() or None, "postal_code": area_pin.strip() or None}
                 _, error = request_api("POST", f"/disasters/{selected['id']}/affected-areas", payload=payload)
-                st.error(error) if error else st.success("Affected administrative area added.")
+                if error:
+                    st.error(error)
+                else:
+                    st.success("Affected administrative area added.")
         with st.form("disaster_zones"):
             lat = st.number_input("Epicentre latitude", min_value=-90.0, max_value=90.0, value=st.session_state.get("admin_zone_latitude"), format="%.6f", key="admin_zone_latitude", help="Set or verify the administrator-confirmed epicentre.")
             lon = st.number_input("Epicentre longitude", min_value=-180.0, max_value=180.0, value=st.session_state.get("admin_zone_longitude"), format="%.6f", key="admin_zone_longitude", help="Set or verify the administrator-confirmed epicentre.")
@@ -971,7 +1019,10 @@ def _admin_disasters() -> None:
                 st.error("Explain the zone change in at least five characters before saving.")
                 return
             result, error = request_api("PUT", f"/disasters/{selected['id']}/zones", payload={"latitude": lat, "longitude": lon, "red_radius_km": red_radius, "yellow_radius_km": yellow_radius, "green_radius_km": green_radius, "reason": reason.strip()})
-            st.error(error) if error else st.success("Zone configuration saved as a new version.")
+            if error:
+                st.error(error)
+            else:
+                st.success("Zone configuration saved as a new version.")
         with st.form("disaster_transition"):
             target = st.selectbox("Lifecycle status", ["DRAFT", "ACTIVE", "RESPONSE", "RECOVERY", "CLOSED"])
             reason_status = st.text_input("Transition reason")
@@ -982,7 +1033,10 @@ def _admin_disasters() -> None:
                 st.error("Confirm the lifecycle transition before applying it.")
             else:
                 result, error = request_api("PATCH", f"/disasters/{selected['id']}/status", payload={"status": target, "reason": reason_status.strip() or None})
-                st.error(error) if error else st.success(f"Disaster status updated to {target}.")
+                if error:
+                    st.error(error)
+                else:
+                    st.success(f"Disaster status updated to {target}.")
         history, history_error = request_api("GET", f"/disasters/{selected['id']}/configuration-history")
         if history_error: st.caption(history_error)
         elif history: render_record_table(history)
@@ -1110,7 +1164,10 @@ def _profile(role: str) -> None:
         save_preference = st.form_submit_button("Save preference")
     if save_preference:
         _, preference_error = request_api("PATCH", "/users/me/preferences", payload={"low_bandwidth_mode": low_bandwidth})
-        st.error(preference_error) if preference_error else st.success("Preference saved for this account.")
+        if preference_error:
+            st.error(preference_error)
+        else:
+            st.success("Preference saved for this account.")
         if not preference_error:
             st.session_state["low_bandwidth"] = low_bandwidth
     if role == "CITIZEN":
@@ -1125,7 +1182,10 @@ def _profile(role: str) -> None:
                 submit = st.form_submit_button("Save profile")
             if submit:
                 _, update_error = request_api("PUT", "/citizens/me", payload={"location": location.strip(), "address": address.strip() or None})
-                st.error(update_error) if update_error else st.success("Profile updated.")
+                if update_error:
+                    st.error(update_error)
+                else:
+                    st.success("Profile updated.")
     elif role == "NGO":
         organization, org_error = request_api("GET", "/organizations/me")
         st.subheader("Organization profile")
@@ -1161,7 +1221,10 @@ def _profile(role: str) -> None:
                         "contact_phone": contact_phone.strip(),
                     }
                     _, details_error = request_api("PUT", "/organizations/me", payload=detail_payload)
-                    st.error(details_error) if details_error else st.success("Organization details saved and submitted for Administrator review.")
+                    if details_error:
+                        st.error(details_error)
+                    else:
+                        st.success("Organization details saved and submitted for Administrator review.")
             st.caption("Changing operational areas returns the organization to administrator review before new support offers can be made.")
             current_areas = organization.get("operational_areas") or []
             with st.form("ngo_operational_areas"):
@@ -1173,4 +1236,7 @@ def _profile(role: str) -> None:
                     st.error("Enter at most 50 operational areas, each no longer than 120 characters.")
                 else:
                     _, update_error = request_api("PATCH", "/organizations/me/operational-areas", payload={"operational_areas": areas})
-                    st.error(update_error) if update_error else st.success("Operational areas saved and submitted for administrator review.")
+                    if update_error:
+                        st.error(update_error)
+                    else:
+                        st.success("Operational areas saved and submitted for administrator review.")

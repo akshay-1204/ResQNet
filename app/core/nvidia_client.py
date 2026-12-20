@@ -79,7 +79,7 @@ def invoke_chat_model(model, messages):
     return model.invoke(messages)
 
 
-def get_nvidia_embeddings() -> NVIDIAEmbeddings:
+def get_nvidia_embeddings(model: str | None = None) -> NVIDIAEmbeddings:
     """
     Create the NVIDIA embeddings client.
 
@@ -93,9 +93,14 @@ def get_nvidia_embeddings() -> NVIDIAEmbeddings:
             "NVIDIA_API_KEY is missing from .env"
         )
 
+    try:
+        timeout = float(os.getenv("RESQNET_EMBEDDING_TIMEOUT_SECONDS", "30"))
+    except (TypeError, ValueError):
+        timeout = 30.0
+    timeout = max(5.0, min(timeout, 60.0))
     return NVIDIAEmbeddings(
-        model=NVIDIA_MODEL,
+        model=model or NVIDIA_MODEL,
         api_key=api_key,
         truncate="END",
-        timeout=60.0,
+        timeout=timeout,
     )

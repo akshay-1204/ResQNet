@@ -20,6 +20,32 @@ notice = st.session_state.pop("document_upload_notice", None)
 if notice:
     st.success(notice)
 documents, document_error = get_collection("/documents/")
+embedding_info, embedding_error = request_api("GET", "/documents/embedding-provider")
+target_provider = "NVIDIA"
+target_model = "nvidia/nemotron-3.5-embed-1b"
+if embedding_error:
+    st.warning(f"Embedding provider status unavailable: {embedding_error}")
+else:
+    current_provider = embedding_info.get("provider", "NVIDIA")
+    current_model = embedding_info.get("model", target_model)
+    health = embedding_info.get("health", {})
+    target_provider = st.selectbox("Embedding provider target", ["NVIDIA", "GEMINI"],
+                                   index=0 if current_provider == "NVIDIA" else 1,
+                                   key="embedding_provider_target")
+    target_model = st.text_input("Embedding model target",
+                                 value="gemini-embedding-001" if target_provider == "GEMINI" else current_model,
+                                 key=f"embedding_model_target_{target_provider}")
+    st.caption(f"Selected provider: {current_provider} · {current_model} · {embedding_info.get('dimensions', 2048)} dimensions · AI health: {health.get('status', 'UNKNOWN')} ({health.get('category', 'UNKNOWN')})")
+    with st.expander("Provider switching and recovery"):
+        st.info("Prepare a complete target-provider embedding set for every active policy before switching. Partial sets are not retrievable. Original documents, existing vectors and citations are retained.")
+        if st.button("Switch active embedding provider", key="switch_embedding_provider"):
+            _, switch_error = request_api("PUT", "/documents/embedding-provider",
+                payload={"provider": target_provider, "model": target_model.strip(), "dimensions": 2048})
+            if switch_error:
+                st.error(switch_error)
+            else:
+                st.success("Embedding provider switched. Check its safe health status before ingestion or retrieval.")
+                st.rerun()
 upload_tab, processing_tab, retrieval_tab = st.tabs(["Upload policies", "Versions and ingestion", "Test retrieval"])
 
 with upload_tab:
@@ -100,6 +126,9 @@ with processing_tab:
             chosen = version_options[version]
             metadata = chosen.get("metadata") or {}
             st.caption("Authorized roles: " + ", ".join(metadata.get("authorized_roles", [])))
+            if chosen.get("embedding_sets"):
+                st.caption("Embedding sets (only complete READY sets are retrieval eligible):")
+                render_record_table(chosen["embedding_sets"])
             # The list response may omit document_status in older running
             # API processes; the version endpoint is authoritative for this
             # review action. Fall back only when document status is absent,
@@ -125,18 +154,39 @@ with processing_tab:
                             st.rerun()
             if st.button("Process selected document", type="primary"):
                 result, process_error = request_api("POST", f"/documents/{selected['id']}/process", timeout=180)
-                st.error(process_error) if process_error else st.success("Processing completed. Review the version status before activation.")
+                if process_error:
+                    st.error(process_error)
+                else:
+                    st.success("Processing completed. Review the version status before activation.")
                 if not process_error: st.rerun()
             if chosen.get("processing_status") in {"FAILED", "RETRYABLE_FAILED"}:
                 job_id = chosen.get("ingestion_job_id")
                 if job_id and st.button("Retry failed ingestion"):
                     _, retry_error = request_api("POST", f"/documents/jobs/{job_id}/retry")
-                    st.error(retry_error) if retry_error else st.success("Ingestion retry queued for administrator-triggered processing.")
+                    if retry_error:
+                        st.error(retry_error)
+                    else:
+                        st.success("Ingestion retry queued for administrator-triggered processing.")
+            if chosen.get("processing_status") == "COMPLETED":
+                if st.button("Create or resume target-provider embeddings", key=f"reembed_{selected['id']}_{chosen['id']}"):
+                    result, reembed_error = request_api(
+                        "POST", f"/documents/{selected['id']}/versions/{chosen['id']}/reembed",
+                        payload={"provider": target_provider, "model": target_model.strip(), "dimensions": 2048},
+                        timeout=180,
+                    )
+                    if reembed_error:
+                        st.error(reembed_error)
+                    else:
+                        st.success(f"Complete {result.get('provider')} embedding set is ready.")
+                        st.rerun()
             if not chosen.get("is_active") and chosen.get("processing_status") == "COMPLETED":
                 st.info("Review the original, issuing authority, policy category, applicability, dates, and authorized roles before choosing activation. Existing embeddings are retained.")
                 if st.button("Activate this validated version"):
                     _, activation_error = request_api("POST", f"/documents/{selected['id']}/versions/{chosen['id']}/activate")
-                    st.error(activation_error) if activation_error else st.success("Policy version activated.")
+                    if activation_error:
+                        st.error(activation_error)
+                    else:
+                        st.success("Policy version activated.")
                     if not activation_error: st.rerun()
         left, right = st.columns(2)
         with left:
@@ -145,7 +195,10 @@ with processing_tab:
         with right:
             if selected.get("document_status") != "ARCHIVED" and st.button("Archive document", type="secondary"):
                 _, archive_error = request_api("POST", f"/documents/{selected['id']}/archive")
-                st.error(archive_error) if archive_error else st.success("Document archived; history is retained.")
+                if archive_error:
+                    st.error(archive_error)
+                else:
+                    st.success("Document archived; history is retained.")
                 if not archive_error: st.rerun()
 
 with retrieval_tab:

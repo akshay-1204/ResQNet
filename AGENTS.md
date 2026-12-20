@@ -19,7 +19,7 @@
   or drop databases from ad hoc test code.
 - Migrations require an explicit `RESQNET_MIGRATION_DATABASE_URL`. Do not
   weaken this safeguard or infer a migration target from the application URL.
-- The active chain has one head, `d71a6c4f208e`. Add future schema changes as
+- The active chain has one head, `e40f92c7186b`. Add future schema changes as
   normal Alembic revisions and verify a single head.
 - Automatic upgrades from the archived legacy chain are unsupported. Do not
   stamp a legacy database to the current head; require an inspected and tested
