@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -14,7 +14,9 @@ from app.models.models import (
     Citizen,
     DisasterEvent,
     ReliefRequest,
+    AffectedArea,
 )
+from app.services.disaster_operations import configuration_snapshot
 
 
 def test_relief_request_gps_integration():
@@ -72,10 +74,31 @@ def test_relief_request_gps_integration():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    expected_end_at=datetime.now(timezone.utc) + timedelta(days=1),
                     supported_relief_categories=["FOOD", "WATER", "RESCUE"],
+                    latitude=17.385,
+                    longitude=78.4867,
+                    red_radius_km=5,
+                    yellow_radius_km=10,
+                    green_radius_km=20,
                 )
                 db.add(disaster)
                 db.flush()
+
+                db.add(AffectedArea(
+                    disaster_id=disaster.id,
+                    name="Synthetic GPS Test Area",
+                    severity="HIGH",
+                    state="Test State",
+                    district="Test District",
+                    city="Test City",
+                    status="ACTIVE",
+                ))
+                db.flush()
+                configuration_snapshot(
+                    db, disaster, actor_id=None,
+                    reason="Synthetic integration test geography",
+                )
 
                 disaster_id = disaster.id
 
@@ -106,6 +129,13 @@ def test_relief_request_gps_integration():
                                 "assistance_type": ["RESCUE"],
                                 "latitude": 17.385,
                                 "longitude": 78.4867,
+                                "location_accuracy_m": 20,
+                                "location_source": "BROWSER_GPS",
+                                "location_confirmed": True,
+                                "location_captured_at": datetime.now(timezone.utc).isoformat(),
+                                "state": "Test State",
+                                "district": "Test District",
+                                "city": "Test City",
                             },
                         )
 
@@ -128,7 +158,7 @@ def test_relief_request_gps_integration():
                         print("GPS API creation: PASS")
                         print("GPS database persistence: PASS")
 
-                        # TEST 2: Create relief request without GPS.
+                        # Address-only requests with insufficient geometry need review.
                         response_without_gps = client.post(
                             "/relief-requests/",
                             headers={"Idempotency-Key": "gps-test-without-location"},
@@ -138,35 +168,30 @@ def test_relief_request_gps_integration():
                                 "location": "Test Location",
                                 "people_count": 3,
                                 "assistance_type": ["FOOD"],
+                                "state": "Test State",
+                                "district": "Test District",
+                                "city": "Test City",
                             },
                         )
 
-                        assert response_without_gps.status_code == 201, (
-                            response_without_gps.text
-                        )
+                        assert response_without_gps.status_code == 422, response_without_gps.text
+                        assert response_without_gps.json()["detail"]["code"] == "MANUAL_REVIEW_REQUIRED"
+                        assert db.query(ReliefRequest).count() == 1
+                        print("Address-only manual-review rule: PASS")
 
-                        no_gps_data = response_without_gps.json()
-
-                        assert no_gps_data["latitude"] is None
-                        assert no_gps_data["longitude"] is None
-
-                        no_gps_request = db.get(
-                            ReliefRequest,
-                            no_gps_data["id"],
-                        )
-
-                        assert no_gps_request is not None
-                        assert no_gps_request.latitude is None
-                        assert no_gps_request.longitude is None
-
-                        print("Request without GPS: PASS")
-
-                        # TEST 3: Update a request with both GPS coordinates.
+                        # A location correction must remain consented and fresh.
                         update_response = client.put(
-                            f"/relief-requests/{no_gps_data['id']}",
+                            f"/relief-requests/{data['id']}",
                             json={
                                 "latitude": 17.400,
                                 "longitude": 78.500,
+                                "location_accuracy_m": 25,
+                                "location_source": "BROWSER_GPS",
+                                "location_confirmed": True,
+                                "location_captured_at": datetime.now(timezone.utc).isoformat(),
+                                "state": "Test State",
+                                "district": "Test District",
+                                "city": "Test City",
                             },
                         )
 
@@ -181,10 +206,7 @@ def test_relief_request_gps_integration():
 
                         db.expire_all()
 
-                        updated_request = db.get(
-                            ReliefRequest,
-                            no_gps_data["id"],
-                        )
+                        updated_request = db.get(ReliefRequest, data["id"])
 
                         assert updated_request is not None
                         assert updated_request.latitude == 17.400
@@ -192,68 +214,30 @@ def test_relief_request_gps_integration():
 
                         print("GPS API update: PASS")
 
-                        # TEST 4: Update only latitude when longitude exists.
+                        # Changing coordinates without renewed consent is rejected.
                         partial_response = client.put(
                             f"/relief-requests/{data['id']}",
                             json={
                                 "latitude": 17.500,
+                                "longitude": 78.4867,
                             },
                         )
 
-                        assert partial_response.status_code == 200, (
-                            partial_response.text
-                        )
-
-                        partial_data = partial_response.json()
-
-                        assert partial_data["latitude"] == 17.500
-                        assert partial_data["longitude"] == 78.4867
-
-                        print("GPS partial update: PASS")
-
-                        # TEST 5: Reject latitude-only update
-                        # when the request has no GPS coordinates.
-                        third_response = client.post(
-                            "/relief-requests/",
-                            headers={"Idempotency-Key": "gps-test-third-request"},
-                            json={
-                                "disaster_id": disaster_id,
-                                "description": "Two people need water",
-                                "location": "Test Location",
-                                "people_count": 2,
-                                "assistance_type": ["WATER"],
-                            },
-                        )
-
-                        assert third_response.status_code == 201, (
-                            third_response.text
-                        )
-
-                        third_id = third_response.json()["id"]
-
-                        invalid_response = client.put(
-                            f"/relief-requests/{third_id}",
-                            json={
-                                "latitude": 17.600,
-                            },
-                        )
-
-                        assert invalid_response.status_code == 422, (
-                            invalid_response.text
-                        )
+                        assert partial_response.status_code == 422, partial_response.text
+                        assert partial_response.json()["detail"]["code"] == "MANUAL_REVIEW_REQUIRED"
 
                         db.expire_all()
 
                         unchanged_request = db.get(
                             ReliefRequest,
-                            third_id,
+                            data["id"],
                         )
 
                         assert unchanged_request is not None
-                        assert unchanged_request.latitude is None
-                        assert unchanged_request.longitude is None
+                        assert unchanged_request.latitude == 17.400
+                        assert unchanged_request.longitude == 78.500
 
-                        print("Incomplete GPS pair rejected: PASS")
+                        print("Unconfirmed location correction rejected: PASS")
 
                 finally:
                     app.dependency_overrides.pop(get_db, None)

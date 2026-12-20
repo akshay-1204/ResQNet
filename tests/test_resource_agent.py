@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -14,9 +14,13 @@ from app.models.models import (
     DisasterEvent,
     ReliefRequest,
     Organization,
+    OrganizationApplicant,
     Resource,
     Inventory,
+    DisasterSupportOffer,
+    AuditLog,
 )
+from conftest import make_test_user, record_synthetic_manual_identity_review
 from app.schemas.resource_agent import ResourceAgentResult
 from app.ai.agents.resource_agent import (
     analyze_resource_request,
@@ -52,16 +56,10 @@ def resource_test_data():
 
                     unique = uuid4().hex[:12]
 
-                    user = User(
-                        full_name="Resource Agent Test User",
-                        email=f"resource-{unique}@example.com",
-                        phone="9000099922",
-                        hashed_password="test-only",
-                        role="CITIZEN",
-                        is_active=True,
-                    )
-                    db.add(user)
-                    db.flush()
+                    reviewer = make_test_user(db, "ADMIN")
+                    user = make_test_user(db, "CITIZEN", name="Resource Agent Test User")
+                    representative = make_test_user(db, "ORGANIZATION")
+                    record_synthetic_manual_identity_review(db, representative, reviewer)
 
                     citizen = Citizen(
                         user_id=user.id,
@@ -75,14 +73,22 @@ def resource_test_data():
                         severity="HIGH",
                         status="ACTIVE",
                         started_at=datetime.now(timezone.utc),
+                        expected_end_at=datetime.now(timezone.utc) + timedelta(days=1),
+                        supported_relief_categories=["FOOD", "WATER"],
                     )
 
                     organization = Organization(
                         name="Resource Test Organization",
                         address="Test Address",
                         contact_email=f"org-{unique}@example.com",
-                        contact_phone="9000099933",
+                        contact_phone=representative.phone,
                         verification_status="VERIFIED",
+                        identity_verification_status="VERIFIED",
+                        registration_verification_status="VERIFIED",
+                        operational_areas=[{"district": "Test District"}],
+                        contact_verified_at=representative.phone_verified_at,
+                        verified_at=datetime.now(timezone.utc),
+                        reviewed_by_id=reviewer.id,
                     )
 
                     db.add_all([
@@ -91,6 +97,14 @@ def resource_test_data():
                         organization,
                     ])
                     db.flush()
+                    db.add(OrganizationApplicant(user_id=representative.id, organization_id=organization.id))
+                    db.add(AuditLog(
+                        user_id=reviewer.id,
+                        action="ORGANIZATION_CONTACT_PHONE_MANUALLY_VERIFIED",
+                        entity_type="ORGANIZATION",
+                        entity_id=organization.id,
+                        description="Synthetic isolated test fixture.",
+                    ))
 
                     # Unique category ensures no accidental
                     # match with existing database records.
@@ -103,6 +117,9 @@ def resource_test_data():
                         disaster_id=disaster.id,
                         description="Food and water required",
                         location="Test Area",
+                        state="Test State",
+                        district="Test District",
+                        city="Test City",
                         people_count=20,
                         assistance_type=[
                             "FOOD",
@@ -116,6 +133,9 @@ def resource_test_data():
                         disaster_id=disaster.id,
                         description="Invalid assistance format",
                         location="Test Area",
+                        state="Test State",
+                        district="Test District",
+                        city="Test City",
                         people_count=2,
                         assistance_type={"category": "FOOD"},
                     )
@@ -158,6 +178,27 @@ def resource_test_data():
                     db.add_all([
                         food_inventory,
                         water_inventory,
+                    ])
+                    db.flush()
+                    db.add_all([
+                        DisasterSupportOffer(
+                            organization_id=organization.id,
+                            disaster_id=disaster.id,
+                            resource_id=food.id,
+                            inventory_id=food_inventory.id,
+                            quantity=150,
+                            unit="kg",
+                            operational_area={"district": "Test District"},
+                        ),
+                        DisasterSupportOffer(
+                            organization_id=organization.id,
+                            disaster_id=disaster.id,
+                            resource_id=water.id,
+                            inventory_id=water_inventory.id,
+                            quantity=300,
+                            unit="liters",
+                            operational_area={"district": "Test District"},
+                        ),
                     ])
                     db.flush()
 

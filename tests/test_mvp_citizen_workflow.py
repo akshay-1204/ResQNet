@@ -5,9 +5,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.dependencies import get_current_user
-from app.core.security import create_access_token
 from app.main import app
 from app.models.models import ReliefRequest, Shelter
+from conftest import make_supervisor_result, make_test_user, session_bearer_headers
 from test_relief_status_protection import status_context
 
 
@@ -31,6 +31,12 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
         lambda *args, **kwargs: IntakeResult(
             location="Test location", people_count=3,
             assistance_required=["SHELTER"], priority="MEDIUM",
+        ),
+    )
+    monkeypatch.setattr(
+        "app.api.routes.supervisor.analyze_supervisor_request",
+        lambda **kwargs: make_supervisor_result(
+            kwargs["request_id"], people_count=3, shelter_id=shelter.id,
         ),
     )
     original_override = app.dependency_overrides.pop(get_current_user, None)
@@ -57,8 +63,8 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
             assert request.status_code == 201, request.text
             request_id = request.json()["id"]
             assert client.post("/ai/supervisor/proposals", headers=citizen_headers, json={"request_id": request_id}).status_code == 403
-            staff_token = create_access_token({"id": ctx["coordinator"].id})
-            staff_headers = {"Authorization": f"Bearer {staff_token}"}
+            admin = make_test_user(db, "ADMIN")
+            staff_headers = session_bearer_headers(db, admin)
             proposal_response = client.post("/ai/supervisor/proposals", headers=staff_headers, json={"request_id": request_id})
             assert proposal_response.status_code == 201, proposal_response.text
             proposal = proposal_response.json()

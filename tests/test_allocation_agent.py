@@ -1,4 +1,4 @@
-﻿from types import SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,6 +22,7 @@ def make_test_db(
     shelter_capacity=20,
     shelter_occupancy=5,
     inventory_available=100,
+    assistance_type=None,
 ):
     db = MagicMock()
 
@@ -30,9 +31,10 @@ def make_test_db(
             id=1,
             disaster_id=2,
             people_count=5,
+            priority="MEDIUM",
             status="SUBMITTED",
             location_zone="RED",
-            assistance_type=["FOOD"],
+            assistance_type=assistance_type or ["FOOD"],
             resource_requirements={},
             public_reference_id="RSQ-REQ-QA-000001",
         ),
@@ -73,13 +75,20 @@ def make_test_db(
     return db
 
 
-def mock_agent_results():
+def mock_agent_results(*, inventory_available=100):
     shelter_result = SimpleNamespace(
         missing_information=[],
         recommended_shelters=[
             SimpleNamespace(
                 shelter_id=10,
+                name="Test Relief Shelter",
                 can_accommodate=True,
+                total_capacity=20,
+                available_capacity=15,
+                current_occupancy=5,
+                reserved_occupancy=0,
+                accessibility={},
+                facilities=[],
                 reason="Sufficient capacity",
             )
         ],
@@ -94,7 +103,7 @@ def mock_agent_results():
                 resource_name="Drinking Water",
                 unit="bottles",
                 category="WATER",
-                available_quantity=100,
+                available_quantity=inventory_available,
                 reserved_quantity=0,
                 dispatched_quantity=0,
                 damaged_quantity=0,
@@ -161,7 +170,7 @@ def test_allocation_graph_compiles():
 
 
 def test_valid_allocation_recommendation(mocked_agents):
-    db = make_test_db()
+    db = make_test_db(assistance_type=["FOOD", "SHELTER"])
 
     result = analyze_allocation_request(
         db=db,
@@ -201,7 +210,7 @@ def test_missing_resource_quantities_not_invented(mocked_agents):
     )
 
     assert result.resources == []
-    assert "requested_quantities" in result.missing_information
+    assert "explicit_resource_quantities_required" in result.missing_information
     assert result.inventory_reserved is False
 
     db.commit.assert_not_called()
@@ -209,13 +218,20 @@ def test_missing_resource_quantities_not_invented(mocked_agents):
 
 def test_insufficient_inventory_rejected(mocked_agents):
     db = make_test_db(inventory_available=4)
+    _, resource, volunteer = mock_agent_results(inventory_available=4)
+    result = analyze_allocation_request(
+        db=db,
+        request_id=1,
+        requested_quantities={40: 10},
+        resource_result=resource,
+        volunteer_result=volunteer,
+    )
 
-    with pytest.raises(ValueError, match="Insufficient inventory"):
-        analyze_allocation_request(
-            db=db,
-            request_id=1,
-            requested_quantities={40: 10},
-        )
+    assert result.resources[0].proposed_quantity == 4
+    assert result.resources[0].shortage_quantity == 6
+    assert result.fulfillment_status == "PARTIAL"
+    assert result.allocation_created is False
+    assert result.inventory_reserved is False
 
     db.commit.assert_not_called()
 
@@ -237,6 +253,7 @@ def test_insufficient_shelter_capacity(mocked_agents):
     db = make_test_db(
         shelter_capacity=10,
         shelter_occupancy=9,
+        assistance_type=["SHELTER"],
     )
 
     result = analyze_allocation_request(
@@ -247,7 +264,7 @@ def test_insufficient_shelter_capacity(mocked_agents):
     assert result.shelter is None
 
     assert (
-        "shelter_with_sufficient_capacity"
+        "shelter_with_sufficient_verified_capacity"
         in result.missing_information
     )
 

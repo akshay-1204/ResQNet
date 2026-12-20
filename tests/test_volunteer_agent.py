@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -14,8 +14,10 @@ from app.models.models import (
     DisasterEvent,
     ReliefRequest,
     Volunteer,
+    VolunteerDisasterAvailability,
     Allocation,
 )
+from conftest import make_test_user, record_synthetic_manual_identity_review
 from app.schemas.volunteer_agent import VolunteerAgentResult
 from app.ai.agents.volunteer_agent import (
     analyze_volunteer_request,
@@ -49,6 +51,7 @@ def volunteer_test_data():
                     join_transaction_mode="create_savepoint",
                 ) as db:
                     unique = uuid4().hex[:12]
+                    reviewer = make_test_user(db, "ADMIN")
                     phone_base = 8000000000 + (
                         int(uuid4().hex[:8], 16) % 1000000000
                     )
@@ -90,6 +93,9 @@ def volunteer_test_data():
                         disaster_id=disaster.id,
                         description="Rescue and medical help needed",
                         location="Test Area",
+                        state="Test State",
+                        district="Test District",
+                        city="Test City",
                         people_count=5,
                         assistance_type=["RESCUE", "MEDICAL"],
                     )
@@ -99,6 +105,9 @@ def volunteer_test_data():
                         disaster_id=disaster.id,
                         description="Specialized assistance needed",
                         location="Test Area",
+                        state="Test State",
+                        district="Test District",
+                        city="Test City",
                         people_count=2,
                         assistance_type=[
                             f"UNMATCHED_{unique.upper()}"
@@ -155,9 +164,26 @@ def volunteer_test_data():
                             skills=skills,
                             availability_status=availability,
                             verification_status=verification,
+                            identity_verification_status="VERIFIED",
+                            operational_readiness_status="READY",
+                            operational_areas=[{"district": "Test District"}],
                         )
 
                         db.add(volunteer)
+                        db.flush()
+                        record_synthetic_manual_identity_review(db, user, reviewer)
+                        db.add(VolunteerDisasterAvailability(
+                            volunteer_id=volunteer.id,
+                            disaster_id=disaster.id,
+                            operational_area={"district": "Test District"},
+                            available_from=datetime.now(timezone.utc) - timedelta(minutes=1),
+                            available_until=datetime.now(timezone.utc) + timedelta(days=1),
+                            skills=skills if isinstance(skills, list) else [
+                                key for key, enabled in skills.items() if enabled is True
+                            ],
+                            capacity=1,
+                            status="AVAILABLE",
+                        ))
                         db.flush()
 
                         volunteers[name] = volunteer.id

@@ -17,7 +17,12 @@ def test_admin_management_workflows(status_context):
                                     "contact_email": f"mvp-{suffix}@example.com", "contact_phone": "9000001234"})
         assert organization.status_code == 201, organization.text
         org_id = organization.json()["id"]
-        assert client.patch(f"/organizations/{org_id}/verification", json={"verification_status": "VERIFIED"}).status_code == 200
+        approval = client.patch(
+            f"/organizations/{org_id}/verification",
+            json={"verification_status": "VERIFIED", "remarks": "Synthetic pending organization test"},
+        )
+        assert approval.status_code == 409, approval.text
+        assert "representative identity" in approval.text.lower()
         vehicle = client.post("/vehicles/", json={"vehicle_type": "Van", "seating_capacity": 5, "organization_id": org_id})
         assert vehicle.status_code == 201, vehicle.text
         assert client.patch(f"/vehicles/{vehicle.json()['id']}/availability", json={"availability_status": "UNAVAILABLE"}).status_code == 200

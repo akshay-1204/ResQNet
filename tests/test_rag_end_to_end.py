@@ -25,10 +25,19 @@ def test_document_upload_process_search_and_answer(status_context, monkeypatch, 
         lambda texts: [vector for _ in texts],
     )
     monkeypatch.setattr("app.services.retrieval_service.generate_query_embedding", lambda query: vector)
-    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
-        create=lambda **kwargs: SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Controlled test answer [1]."))])
-    )))
-    monkeypatch.setattr("app.services.rag_service.get_nvidia_client", lambda: fake_client)
+    class FakeChatModel:
+        def bind(self, **kwargs):
+            assert kwargs == {"temperature": 0.1, "max_tokens": 1024}
+            return self
+
+        def invoke(self, messages):
+            assert messages[0]["role"] == "system"
+            return SimpleNamespace(content="Controlled test answer [1].")
+
+    monkeypatch.setattr(
+        "app.services.rag_service.get_nvidia_chat_model",
+        FakeChatModel,
+    )
     pdf = (Path(__file__).parent / "fixtures" / "synthetic_relief_policy.pdf").read_bytes()
 
     with TestClient(app) as client:
