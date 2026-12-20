@@ -121,21 +121,23 @@ jobs:
               actual = connection.execute(text("SELECT current_database()")).scalar_one()
               if actual != "resqnet_ci_app_db":
                   raise SystemExit("CI application DB identity check failed")
-              exists = connection.execute(
-                  text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                  {"name": "resqnet_test_db"},
-              ).scalar_one_or_none()
-              if exists is not None:
-                  raise SystemExit("Fresh CI test database unexpectedly exists")
+              for name in ("resqnet_test_db", "resqnet_embedding_migration_db"):
+                  exists = connection.execute(
+                      text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                      {"name": name},
+                  ).scalar_one_or_none()
+                  if exists is not None:
+                      raise SystemExit("Fresh CI isolated database unexpectedly exists")
 
           with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as connection:
               actual = connection.execute(text("SELECT current_database()")).scalar_one()
               if actual != "resqnet_ci_app_db":
                   raise SystemExit("CI database creation connection identity check failed")
               connection.exec_driver_sql("CREATE DATABASE resqnet_test_db")
+              connection.exec_driver_sql("CREATE DATABASE resqnet_embedding_migration_db")
           engine.dispose()
 
-          for database in ("resqnet_ci_app_db", "resqnet_test_db"):
+          for database in ("resqnet_ci_app_db", "resqnet_test_db", "resqnet_embedding_migration_db"):
               target_engine = create_engine(base.set(database=database), hide_parameters=True)
               with target_engine.begin() as connection:
                   actual = connection.execute(text("SELECT current_database()")).scalar_one()
@@ -175,7 +177,7 @@ jobs:
               (sys.executable, "-m", "alembic", "heads"),
               env=os.environ.copy(), capture_output=True, text=True,
           )
-          if heads.returncode != 0 or heads.stdout.count("d71a6c4f208e") != 1 or len(heads.stdout.strip().splitlines()) != 1:
+          if heads.returncode != 0 or heads.stdout.count("e40f92c7186b") != 1 or len(heads.stdout.strip().splitlines()) != 1:
               raise SystemExit("Alembic must report exactly the expected single head")
 
           for database in ("resqnet_ci_app_db", "resqnet_test_db"):
@@ -199,7 +201,7 @@ jobs:
                   result = subprocess.run(command, env=environment, capture_output=True, text=True)
                   if result.returncode != 0:
                       raise SystemExit(f"Migration step failed for {database}; details suppressed")
-                  if command[-1] == "current" and "d71a6c4f208e" not in result.stdout:
+                  if command[-1] == "current" and "e40f92c7186b" not in result.stdout:
                       raise SystemExit(f"Unexpected Alembic revision for {database}")
 
               engine = create_engine(target, hide_parameters=True)
@@ -218,6 +220,10 @@ jobs:
               engine.dispose()
               print(f"MIGRATION_AND_VECTOR_CHECK=PASS; target={database}; pgvector={extversion}; dimensions={dimensions}")
           PY
+
+      - name: Verify embedding backfill, isolation, idempotency and downgrade safety
+        shell: bash
+        run: python tests/ci_embedding_database_acceptance.py
 
       - name: Initialize LangGraph checkpoint tables in disposable test database
         shell: bash

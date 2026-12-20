@@ -208,7 +208,10 @@ if role in {"ADMIN", "RELIEF_COORDINATOR"}:
                                 st.error("Confirm the witnessed check before recording it.")
                             else:
                                 _, phone_error = request_api("POST", "/identity/admin/manual-phone-verifications", payload={"public_reference_id": selected["public_reference_id"], "target": "RESPONDER_PHONE", "evidence_type": phone_evidence, "evidence_confirmed": True})
-                                st.error(phone_error) if phone_error else st.success("Manual phone-control evidence recorded.")
+                                if phone_error:
+                                    st.error(phone_error)
+                                else:
+                                    st.success("Manual phone-control evidence recorded.")
                                 if not phone_error: st.rerun()
                 st.caption("MOCK checks do not establish genuine identity verification. Approval remains blocked until the backend prerequisites are complete.")
                 transition_options = volunteer_review_options(selected.get("verification_status"))

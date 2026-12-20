@@ -518,6 +518,72 @@ class DocumentChunk(Base):
     document_version = relationship("DocumentVersion", back_populates="chunks")
 
 
+class DocumentEmbeddingSet(Base):
+    """A complete, version-scoped vector space for one embedding provider/model."""
+    __tablename__ = "document_embedding_sets"
+    __table_args__ = (
+        UniqueConstraint(
+            "document_version_id", "provider", "model", "dimensions",
+            name="uq_document_embedding_set_space",
+        ),
+        CheckConstraint("provider IN ('NVIDIA','GEMINI')", name="ck_document_embedding_set_provider"),
+        CheckConstraint("dimensions = 2048", name="ck_document_embedding_set_dimensions"),
+        CheckConstraint("status IN ('PROCESSING','FAILED','READY')", name="ck_document_embedding_set_status"),
+        CheckConstraint("expected_chunks >= 0 AND embedded_chunks >= 0", name="ck_document_embedding_set_counts"),
+    )
+    id = Column(BigInteger, Identity(), primary_key=True)
+    document_version_id = Column(BigInteger, ForeignKey("document_versions.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(20), nullable=False)
+    model = Column(String(200), nullable=False)
+    dimensions = Column(Integer, nullable=False, server_default="2048")
+    status = Column(String(20), nullable=False, server_default="PROCESSING")
+    expected_chunks = Column(Integer, nullable=False, server_default="0")
+    embedded_chunks = Column(Integer, nullable=False, server_default="0")
+    failure_category = Column(String(48))
+    is_legacy_backfill = Column(Boolean, nullable=False, server_default="false")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    document_version = relationship("DocumentVersion")
+    vectors = relationship("DocumentChunkEmbedding", back_populates="embedding_set", cascade="all, delete-orphan")
+
+
+class DocumentChunkEmbedding(Base):
+    """Provider-specific vector; the legacy chunk vector remains untouched."""
+    __tablename__ = "document_chunk_embeddings"
+    __table_args__ = (
+        UniqueConstraint("embedding_set_id", "document_chunk_id", name="uq_document_chunk_embedding_set_chunk"),
+        CheckConstraint("dimensions = 2048", name="ck_document_chunk_embedding_dimensions"),
+    )
+    id = Column(BigInteger, Identity(), primary_key=True)
+    embedding_set_id = Column(BigInteger, ForeignKey("document_embedding_sets.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_chunk_id = Column(BigInteger, ForeignKey("document_chunks.id", ondelete="CASCADE"), nullable=False, index=True)
+    dimensions = Column(Integer, nullable=False, server_default="2048")
+    embedding = Column(Vector(2048), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    embedding_set = relationship("DocumentEmbeddingSet", back_populates="vectors")
+    document_chunk = relationship("DocumentChunk")
+
+
+class EmbeddingProviderSetting(Base):
+    """Single administrator-selected provider profile for ingestion and RAG."""
+    __tablename__ = "embedding_provider_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_embedding_provider_settings_singleton"),
+        CheckConstraint("provider IN ('NVIDIA','GEMINI')", name="ck_embedding_provider_settings_provider"),
+        CheckConstraint("dimensions = 2048", name="ck_embedding_provider_settings_dimensions"),
+    )
+    id = Column(Integer, primary_key=True, server_default="1")
+    provider = Column(String(20), nullable=False)
+    model = Column(String(200), nullable=False)
+    dimensions = Column(Integer, nullable=False, server_default="2048")
+    updated_by = Column(BigInteger, ForeignKey("users.id"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+
+
 # 15. AGENT RUNS
 
 class AgentRun(Base):

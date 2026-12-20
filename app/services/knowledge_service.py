@@ -11,15 +11,15 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.models import AdminMFACredential, AuditLog, Document, DocumentChunk, DocumentVersion, IngestionJob, User
+from app.models.models import (AdminMFACredential, AuditLog, Document, DocumentChunk, DocumentChunkEmbedding, DocumentEmbeddingSet, DocumentVersion, IngestionJob, User)
 from app.schemas.knowledge import KnowledgeMetadata
 from app.services.document_security import safe_original_filename, validate_document_bytes
 from app.services.document_storage import discard_local_document, read_document, store_document
 from app.services.pdf_service import extract_text_from_pdf
 from app.services.docx_service import extract_text_from_docx
 from app.services.chunking_service import chunk_document_pages
-from app.services.embedding_service import generate_document_embeddings, validate_embedding
-from app.core.nvidia_client import NVIDIA_MODEL
+from app.services.embedding_service import (EmbeddingProviderError, generate_document_embeddings, get_embedding_profile, validate_embedding)
+from app.services.embedding_catalog import (complete_set, get_or_create_set, mark_set_progress, store_vector, vector_for_chunk)
 
 
 def _require_admin_actor(db: Session, user_id: int) -> User:
@@ -153,20 +153,22 @@ def _extract(filename: str, content: bytes) -> list[dict]:
 
 
 def _safe_failure(exc: Exception) -> str:
+    if isinstance(exc, EmbeddingProviderError):
+        return exc.category
     message = str(exc)
     if "no extractable text" in message.lower() or "empty" in message.lower():
         return "NO_EXTRACTABLE_TEXT"
     if isinstance(exc, FileNotFoundError):
         return "SOURCE_FILE_MISSING"
     if isinstance(exc, TimeoutError):
-        return "EMBEDDING_PROVIDER_TIMEOUT"
+        return "PROVIDER_TIMEOUT"
     if "dimension" in message.lower() or "embedding" in message.lower():
         return "EMBEDDING_VALIDATION_FAILED"
     return "INGESTION_FAILED"
 
-
 def process_policy_ingestion(db: Session, job_id: int, *, actor_user_id: int, worker_id: str = "api-worker") -> dict:
     _require_admin_actor(db, actor_user_id)
+    profile = None
     now = datetime.now(timezone.utc)
     try:
         lease_seconds = int(os.getenv("RESQNET_INGESTION_LEASE_SECONDS", "3600"))
@@ -231,75 +233,92 @@ def process_policy_ingestion(db: Session, job_id: int, *, actor_user_id: int, wo
         version.total_chunks = len(chunks)
         db.commit()
 
-        # Committed chunk vectors survive a failed/restarted job and are reused
-        # on retry. The version remains PROCESSING until the complete chunk set
-        # is durable, so partial work is never eligible for normal retrieval.
+        # The legacy DocumentChunk.embedding column is retained. New provider
+        # vectors are stored in a versioned side table and retrieval only sees
+        # an entire READY set. Partial chunks survive retries but stay hidden.
         expected = {item["chunk_index"]: item for item in chunks}
         created_count = 0
+        profile = get_embedding_profile(db)
+        embedding_set = get_or_create_set(db, version.id, profile, len(chunks))
         persisted = {
             row.chunk_index: row
             for row in db.query(DocumentChunk).filter(
                 DocumentChunk.document_version_id == version.id
             ).all()
         }
-        reusable: set[int] = set()
         for index, row in persisted.items():
             item = expected.get(index)
-            metadata = row.chunk_metadata or {}
-            try:
-                valid_vector = row.embedding is not None and validate_embedding(list(row.embedding))
-            except (TypeError, ValueError):
-                valid_vector = None
-            if (item is not None and row.chunk_content == item["chunk_content"]
-                    and metadata.get("embedding_model") == NVIDIA_MODEL and valid_vector):
-                reusable.add(index)
-            else:
-                db.delete(row)
-        db.flush()
+            if item is None or row.chunk_content != item["chunk_content"]:
+                raise ValueError("CHUNK_CONTENT_CHANGED_FOR_VERSION")
 
         for start in range(0, len(chunks), 20):
-            batch = [item for item in chunks[start:start + 20] if item["chunk_index"] not in reusable]
-            if not batch:
-                continue
-            vectors = generate_document_embeddings([item["chunk_content"] for item in batch])
-            if len(vectors) != len(batch):
+            missing = []
+            for item in chunks[start:start + 20]:
+                row = persisted.get(item["chunk_index"])
+                sidecar = vector_for_chunk(db, embedding_set.id, row.id) if row is not None else None
+                if sidecar is not None:
+                    validate_embedding(list(sidecar.embedding), profile.dimensions)
+                    continue
+                # Safely reuse known legacy NVIDIA vectors when the selected
+                # space is exactly the same. Never infer Gemini provenance.
+                metadata = (row.chunk_metadata or {}) if row is not None else {}
+                old_provider = metadata.get("embedding_provider")
+                old_model = metadata.get("embedding_model")
+                if (row is not None and profile.provider == "NVIDIA"
+                        and old_model == profile.model and old_provider in {None, "NVIDIA"}):
+                    try:
+                        legacy = validate_embedding(list(row.embedding), profile.dimensions)
+                        store_vector(db, embedding_set.id, row.id, profile.dimensions, legacy)
+                        continue
+                    except (TypeError, ValueError, EmbeddingProviderError):
+                        pass
+                missing.append(item)
+
+            vectors = generate_document_embeddings(
+                [item["chunk_content"] for item in missing], profile=profile
+            ) if missing else []
+            if len(vectors) != len(missing):
                 raise ValueError("EMBEDDING_COUNT_MISMATCH")
-            version = db.query(DocumentVersion).filter(
-                DocumentVersion.id == job.document_version_id
-            ).with_for_update().one()
-            for item, vector in zip(batch, vectors):
-                db.add(DocumentChunk(
-                    document_id=version.document_id,
-                    document_version_id=version.id,
-                    chunk_content=item["chunk_content"],
-                    embedding=vector,
-                    page_number=item.get("page_number"),
-                    chunk_index=item["chunk_index"],
-                    section_heading=item.get("section_heading"),
-                    chunk_metadata={
-                        "embedding_model": NVIDIA_MODEL,
-                        "source_locator": item.get("source_locator"),
-                        "language": (version.metadata_json or {}).get("language", "en"),
-                    },
-                ))
-            reusable.update(item["chunk_index"] for item in batch)
-            created_count += len(batch)
-            version.embedded_chunks = len(reusable)
+            version = db.query(DocumentVersion).filter(DocumentVersion.id == job.document_version_id).with_for_update().one()
+            for item, vector in zip(missing, vectors):
+                row = persisted.get(item["chunk_index"])
+                if row is None:
+                    row = DocumentChunk(
+                        document_id=version.document_id,
+                        document_version_id=version.id,
+                        chunk_content=item["chunk_content"],
+                        embedding=vector,
+                        page_number=item.get("page_number"),
+                        chunk_index=item["chunk_index"],
+                        section_heading=item.get("section_heading"),
+                        chunk_metadata={
+                            "embedding_provider": profile.provider,
+                            "embedding_model": profile.model,
+                            "embedding_dimensions": profile.dimensions,
+                            "source_locator": item.get("source_locator"),
+                            "language": (version.metadata_json or {}).get("language", "en"),
+                        },
+                    )
+                    db.add(row)
+                    db.flush()
+                    persisted[item["chunk_index"]] = row
+                store_vector(db, embedding_set.id, row.id, profile.dimensions, vector)
+                created_count += 1
+            embedded_count = mark_set_progress(db, embedding_set)
+            version.embedded_chunks = embedded_count
             job = db.query(IngestionJob).filter(IngestionJob.id == job_id).with_for_update().one()
             job.stage = "EMBEDDING"
-            job.embedded_chunks = len(reusable)
+            job.embedded_chunks = embedded_count
             job.locked_at = datetime.now(timezone.utc)
             db.commit()
 
-        persisted = db.query(DocumentChunk).filter(
-            DocumentChunk.document_version_id == version.id
-        ).all()
-        if (len(persisted) != len(chunks) or len(reusable) != len(chunks)
-                or any(row.embedding is None for row in persisted)):
+        persisted = db.query(DocumentChunk).filter(DocumentChunk.document_version_id == version.id).all()
+        if len(persisted) != len(chunks):
             raise ValueError("PERSISTED_CHUNK_SET_INCOMPLETE")
+        complete_set(db, embedding_set)
 
         version = db.query(DocumentVersion).filter(DocumentVersion.id == job.document_version_id).with_for_update().one()
-        version.embedded_chunks = len(persisted)
+        version.embedded_chunks = embedding_set.embedded_chunks
         version.processing_status = "COMPLETED"
         job = db.query(IngestionJob).filter(IngestionJob.id == job_id).with_for_update().one()
         job.status = "COMPLETED"
@@ -316,8 +335,21 @@ def process_policy_ingestion(db: Session, job_id: int, *, actor_user_id: int, wo
         db.rollback()
         job = db.query(IngestionJob).filter(IngestionJob.id == job_id).with_for_update().first()
         if job:
-            version = db.query(DocumentVersion).filter(DocumentVersion.id == job.document_version_id).with_for_update().first()
-            document = db.query(Document).filter(Document.id == version.document_id).with_for_update().first() if version else None
+            failed_set = (db.query(DocumentEmbeddingSet).filter_by(
+                document_version_id=job.document_version_id,
+                provider=profile.provider,
+                model=profile.model,
+                dimensions=profile.dimensions,
+            ).with_for_update().first()) if profile is not None else None
+            if failed_set:
+                failed_set.status = "FAILED"
+                failed_set.failure_category = _safe_failure(exc)[:48]
+            version = db.query(DocumentVersion).filter(
+                DocumentVersion.id == job.document_version_id
+            ).with_for_update().first()
+            document = db.query(Document).filter(
+                Document.id == version.document_id
+            ).with_for_update().first() if version else None
             job.status = "FAILED"
             job.stage = "FAILED"
             job.error_summary = _safe_failure(exc)
@@ -329,8 +361,7 @@ def process_policy_ingestion(db: Session, job_id: int, *, actor_user_id: int, wo
                 if document and document.active_version_id is None:
                     document.document_status = "FAILED"
             db.commit()
-        raise ValueError(_safe_failure(exc)) from exc
-
+        raise ValueError(_safe_failure(exc)) from None
 
 def retry_ingestion(db: Session, job_id: int, *, actor_user_id: int) -> IngestionJob:
     _require_admin_actor(db, actor_user_id)
@@ -349,6 +380,74 @@ def retry_ingestion(db: Session, job_id: int, *, actor_user_id: int) -> Ingestio
     db.commit()
     db.refresh(job)
     return job
+
+
+def reembed_document_version(db: Session, document_id: int, version_id: int, *, actor_user_id: int, target_profile=None) -> dict:
+    """Create/resume one complete provider-specific set without changing citations."""
+    actor = _require_admin_actor(db, actor_user_id)
+    version = (db.query(DocumentVersion).filter_by(id=version_id, document_id=document_id)
+        .with_for_update().first())
+    if version is None or version.processing_status != "COMPLETED":
+        raise ValueError("Only a fully processed document version can be re-embedded")
+    chunks = (db.query(DocumentChunk).filter_by(document_version_id=version.id)
+        .order_by(DocumentChunk.chunk_index).all())
+    if not chunks or len(chunks) != version.total_chunks or version.embedded_chunks != version.total_chunks:
+        raise ValueError("Document version does not have a complete chunk set")
+    profile = target_profile or get_embedding_profile(db)
+    embedding_set = get_or_create_set(db, version.id, profile, len(chunks))
+    try:
+        for start in range(0, len(chunks), 20):
+            batch = chunks[start:start + 20]
+            missing = []
+            for chunk in batch:
+                stored = vector_for_chunk(db, embedding_set.id, chunk.id)
+                if stored is not None:
+                    validate_embedding(list(stored.embedding), profile.dimensions)
+                    continue
+                metadata = chunk.chunk_metadata or {}
+                if (profile.provider == "NVIDIA" and metadata.get("embedding_model") == profile.model
+                        and metadata.get("embedding_provider") in {None, "NVIDIA"}):
+                    try:
+                        legacy = validate_embedding(list(chunk.embedding), profile.dimensions)
+                        store_vector(db, embedding_set.id, chunk.id, profile.dimensions, legacy)
+                        continue
+                    except (TypeError, ValueError, EmbeddingProviderError):
+                        pass
+                missing.append(chunk)
+            vectors = generate_document_embeddings(
+                [chunk.chunk_content for chunk in missing], profile=profile
+            ) if missing else []
+            if len(vectors) != len(missing):
+                raise ValueError("EMBEDDING_COUNT_MISMATCH")
+            for chunk, vector in zip(missing, vectors):
+                store_vector(db, embedding_set.id, chunk.id, profile.dimensions, vector)
+            mark_set_progress(db, embedding_set)
+            db.commit()
+
+        complete_set(db, embedding_set)
+        db.add(AuditLog(
+            user_id=actor.id, action="DOCUMENT_VERSION_REEMBEDDED",
+            entity_type="DOCUMENT_VERSION", entity_id=version.id,
+            description=(f"Complete {profile.provider} embedding set for model {profile.model} "
+                         f"at {profile.dimensions} dimensions was verified; original and citations retained."),
+        ))
+        db.commit()
+        return {"document_id": document_id, "version_id": version.id,
+                "provider": profile.provider, "model": profile.model,
+                "dimensions": profile.dimensions, "status": "READY",
+                "embedded_chunks": embedding_set.embedded_chunks}
+    except Exception as exc:
+        db.rollback()
+        failed = (db.query(DocumentEmbeddingSet).filter_by(
+            document_version_id=version_id, provider=profile.provider,
+            model=profile.model, dimensions=profile.dimensions,
+        ).with_for_update().first())
+        if failed:
+            failed.status = "FAILED"
+            failed.failure_category = _safe_failure(exc)[:48]
+            failed.updated_at = datetime.now(timezone.utc)
+            db.commit()
+        raise ValueError(_safe_failure(exc)) from None
 
 
 def cancel_ingestion(db: Session, job_id: int, *, actor_user_id: int) -> IngestionJob:
@@ -380,6 +479,18 @@ def activate_policy_version(db: Session, document_id: int, version_id: int, *, a
         raise ValueError("Document version not found")
     if version.processing_status != "COMPLETED" or version.embedded_chunks < 1:
         raise ValueError("Only fully processed versions with embeddings can be activated")
+    profile = get_embedding_profile(db)
+    selected_set = (db.query(DocumentEmbeddingSet).filter_by(
+        document_version_id=version.id, provider=profile.provider, model=profile.model,
+        dimensions=profile.dimensions, status="READY",
+    ).with_for_update().first())
+    if selected_set is None or selected_set.embedded_chunks != selected_set.expected_chunks:
+        raise ValueError("A complete embedding set for the selected provider is required before activation")
+    actual_count = db.query(func.count(DocumentChunkEmbedding.id)).filter_by(
+        embedding_set_id=selected_set.id
+    ).scalar() or 0
+    if actual_count != selected_set.expected_chunks:
+        raise ValueError("The selected embedding set is incomplete")
     metadata = version.metadata_json or {}
     if not metadata.get("issuing_authority") or not metadata.get("category"):
         raise ValueError("Issuing authority and policy category are required before activation")
@@ -469,28 +580,22 @@ def restore_archived_policy_for_review(
         db.rollback()
         raise ValueError("Archived original file could not be verified") from None
 
-    chunks = (db.query(DocumentChunk)
-        .filter(DocumentChunk.document_version_id == version.id)
-        .order_by(DocumentChunk.chunk_index).all())
-    if (not chunks or version.total_chunks != len(chunks)
-            or version.embedded_chunks != len(chunks)):
+    sets = db.query(DocumentEmbeddingSet).filter_by(
+        document_version_id=version.id, status="READY",
+    ).all()
+    if not sets:
         db.rollback()
-        raise ValueError("Archived version has incomplete processed chunks")
-    for chunk in chunks:
-        vector = chunk.embedding
-        if hasattr(vector, "tolist"):
-            vector = vector.tolist()
-        try:
-            vector = validate_embedding(vector)
-        except (TypeError, ValueError):
-            db.rollback()
-            raise ValueError("Archived version has an invalid stored embedding") from None
-        metadata = chunk.chunk_metadata if isinstance(chunk.chunk_metadata, dict) else {}
-        if metadata.get("embedding_model") != NVIDIA_MODEL or any(
-            not math.isfinite(float(value)) for value in vector
-        ):
-            db.rollback()
-            raise ValueError("Archived version embedding provenance is not verified")
+        raise ValueError("Archived version has no verified complete embedding set")
+    verified = False
+    for embedding_set in sets:
+        actual = db.query(func.count(DocumentChunkEmbedding.id)).filter_by(embedding_set_id=embedding_set.id).scalar() or 0
+        if (embedding_set.expected_chunks == version.total_chunks
+                and embedding_set.embedded_chunks == version.total_chunks and actual == version.total_chunks):
+            verified = True
+            break
+    if not verified:
+        db.rollback()
+        raise ValueError("Archived version embedding set is incomplete")
 
     # Restore the existing processed version for review only. Keep its file,
     # version metadata, chunks, vectors, and history; activation is separate.
@@ -511,7 +616,6 @@ def restore_archived_policy_for_review(
     db.refresh(document)
     db.refresh(version)
     return document
-
 
 def authorized_document_stats(db: Session, *, actor_user_id: int) -> dict:
     _require_admin_actor(db, actor_user_id)

@@ -89,6 +89,14 @@ class DocumentMetadataUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class EmbeddingProviderUpdate(BaseModel):
+    provider: Literal["NVIDIA", "GEMINI"]
+    model: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9._/-]+$")
+    dimensions: Literal[2048] = 2048
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class RetrievalContext(BaseModel):
     disaster_id: int | None = Field(default=None, gt=0)
     relief_request_id: int | None = Field(default=None, gt=0)
