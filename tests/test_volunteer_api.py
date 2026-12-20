@@ -8,13 +8,14 @@ from sqlalchemy.orm import Session
 from app.api.routes.volunteers import router
 from app.core.dependencies import get_current_user
 from app.database.database import engine
+from database_safety import assert_application_test_database
 from app.database.db import get_db
 from app.models.models import User, Volunteer
 
 
 def test_volunteer_profile_availability_and_verification_api():
     """Exercise the Volunteer API in a rollback-only test database session."""
-    assert engine.url.database == "resqnet_db"
+    assert_application_test_database(engine)
 
     test_engine = create_engine(
         engine.url.set(database="resqnet_test_db")

@@ -1,0 +1,226 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python, migrations and regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18@sha256:b5e31ee64e571957d1835530b98a6d6b8651fea722209e819f2c0d76d487c561
+        env:
+          POSTGRES_DB: resqnet_ci_app_db
+          POSTGRES_USER: postgres
+          # This service is job-local and disposable; no production credentials are present.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d resqnet_ci_app_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    env:
+      RESQNET_CI: "1"
+      RESQNET_EMAIL_TRANSPORT: CAPTURE
+      RESQNET_DOCUMENT_STORAGE_PROVIDER: local
+      RESQNET_LANGSMITH_TRACING: "false"
+      LANGSMITH_TRACING: "false"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            frontend/requirements.txt
+
+      - name: Install application and frontend dependencies
+        run: python -m pip install -r requirements.txt -r frontend/requirements.txt
+
+      - name: Create ephemeral authentication keys
+        shell: bash
+        env:
+          POSTGRES_HOST_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          python - <<'PY'
+          import os
+          import secrets
+          from cryptography.fernet import Fernet
+
+          generated = {
+              "JWT_SECRET_KEY": secrets.token_urlsafe(48),
+              "APP_HMAC_KEY": secrets.token_urlsafe(48),
+              "MFA_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
+              "RECOVERY_CODE_HMAC_KEY": secrets.token_urlsafe(48),
+              "RESQNET_CI_DATABASE_NONCE": secrets.token_urlsafe(32),
+          }
+          port = int(os.environ["POSTGRES_HOST_PORT"])
+          if not 1 <= port <= 65535:
+              raise SystemExit("CI PostgreSQL service port mapping is invalid")
+          generated["RESQNET_CI_DATABASE_PORT"] = str(port)
+          generated["DATABASE_URL"] = (
+              f"postgresql+psycopg://postgres@127.0.0.1:{port}/resqnet_ci_app_db"
+          )
+          generated["RESQNET_MIGRATION_DATABASE_URL"] = generated["DATABASE_URL"]
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as environment:
+              for name, value in generated.items():
+                  environment.write(f"{name}={value}\n")
+          PY
+
+      - name: Check dependency consistency
+        run: python -m pip check
+
+      - name: Compile Python sources
+        run: python -m compileall -q app frontend tests alembic
+
+      - name: Verify disposable database identities and create test database
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+          from sqlalchemy.engine import make_url
+
+          base = make_url(os.environ["DATABASE_URL"])
+          migration = make_url(os.environ["RESQNET_MIGRATION_DATABASE_URL"])
+          expected_port = int(os.environ["RESQNET_CI_DATABASE_PORT"])
+          nonce = os.environ.get("RESQNET_CI_DATABASE_NONCE", "")
+          if (base.host, base.port, base.database, base.password) != (
+              "127.0.0.1", expected_port, "resqnet_ci_app_db", None
+          ):
+              raise SystemExit("CI application DB target check failed")
+          if len(nonce) < 32:
+              raise SystemExit("CI database identity nonce is unavailable")
+          if migration != base:
+              raise SystemExit("Initial migration target must equal the CI application DB")
+
+          engine = create_engine(base, hide_parameters=True)
+          with engine.connect() as connection:
+              actual = connection.execute(text("SELECT current_database()")).scalar_one()
+              if actual != "resqnet_ci_app_db":
+                  raise SystemExit("CI application DB identity check failed")
+              exists = connection.execute(
+                  text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                  {"name": "resqnet_test_db"},
+              ).scalar_one_or_none()
+              if exists is not None:
+                  raise SystemExit("Fresh CI test database unexpectedly exists")
+
+          with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as connection:
+              actual = connection.execute(text("SELECT current_database()")).scalar_one()
+              if actual != "resqnet_ci_app_db":
+                  raise SystemExit("CI database creation connection identity check failed")
+              connection.exec_driver_sql("CREATE DATABASE resqnet_test_db")
+          engine.dispose()
+
+          for database in ("resqnet_ci_app_db", "resqnet_test_db"):
+              target_engine = create_engine(base.set(database=database), hide_parameters=True)
+              with target_engine.begin() as connection:
+                  actual = connection.execute(text("SELECT current_database()")).scalar_one()
+                  if actual != database:
+                      raise SystemExit("CI database identity check failed before attestation")
+                  connection.exec_driver_sql(
+                      "CREATE TABLE public.resqnet_ci_identity_guard "
+                      "(database_name text PRIMARY KEY, nonce text NOT NULL)"
+                  )
+                  connection.execute(
+                      text(
+                          "INSERT INTO public.resqnet_ci_identity_guard "
+                          "(database_name, nonce) VALUES (:database_name, :nonce)"
+                      ),
+                      {"database_name": database, "nonce": nonce},
+                  )
+              target_engine.dispose()
+          print("CI_DATABASE_PREFLIGHT=PASS; application and guarded test databases are ephemeral")
+          PY
+
+      - name: Apply and verify migrations on both disposable databases
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from sqlalchemy import create_engine, text
+          from sqlalchemy.engine import make_url
+
+          base = make_url(os.environ["DATABASE_URL"])
+          expected_port = int(os.environ["RESQNET_CI_DATABASE_PORT"])
+          if base.host != "127.0.0.1" or base.port != expected_port or base.database != "resqnet_ci_app_db" or base.password is not None:
+              raise SystemExit("CI migration base URL check failed")
+
+          heads = subprocess.run(
+              (sys.executable, "-m", "alembic", "heads"),
+              env=os.environ.copy(), capture_output=True, text=True,
+          )
+          if heads.returncode != 0 or heads.stdout.count("d71a6c4f208e") != 1 or len(heads.stdout.strip().splitlines()) != 1:
+              raise SystemExit("Alembic must report exactly the expected single head")
+
+          for database in ("resqnet_ci_app_db", "resqnet_test_db"):
+              target = base.set(database=database)
+              engine = create_engine(target, hide_parameters=True)
+              with engine.connect() as connection:
+                  actual = connection.execute(text("SELECT current_database()")).scalar_one()
+                  if actual != database:
+                      raise SystemExit("Migration target identity check failed")
+                  available = connection.execute(text(
+                      "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'"
+                  )).scalar_one_or_none()
+                  if not available:
+                      raise SystemExit("pgvector is unavailable in the CI PostgreSQL service")
+              engine.dispose()
+
+              environment = os.environ.copy()
+              environment["RESQNET_MIGRATION_DATABASE_URL"] = target.render_as_string(hide_password=False)
+              for command in ((sys.executable, "-m", "alembic", "upgrade", "head"),
+                              (sys.executable, "-m", "alembic", "current")):
+                  result = subprocess.run(command, env=environment, capture_output=True, text=True)
+                  if result.returncode != 0:
+                      raise SystemExit(f"Migration step failed for {database}; details suppressed")
+                  if command[-1] == "current" and "d71a6c4f208e" not in result.stdout:
+                      raise SystemExit(f"Unexpected Alembic revision for {database}")
+
+              engine = create_engine(target, hide_parameters=True)
+              vector_text = "[" + ",".join(["0"] * 2048) + "]"
+              with engine.connect() as connection:
+                  actual = connection.execute(text("SELECT current_database()")).scalar_one()
+                  extversion = connection.execute(text(
+                      "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+                  )).scalar_one()
+                  dimensions = connection.execute(
+                      text("SELECT vector_dims(CAST(:value AS vector))"),
+                      {"value": vector_text},
+                  ).scalar_one()
+                  if actual != database or dimensions != 2048:
+                      raise SystemExit("Post-migration identity or vector dimension check failed")
+              engine.dispose()
+              print(f"MIGRATION_AND_VECTOR_CHECK=PASS; target={database}; pgvector={extversion}; dimensions={dimensions}")
+          PY
+
+      - name: Run automated regression suite
+        env:
+          RESQNET_EMAIL_CAPTURE_DIRECTORY: ${{ runner.temp }}/resqnet-ci-mail
+          RESQNET_DOCUMENT_STORAGE_DIRECTORY: ${{ runner.temp }}/resqnet-ci-documents
+        run: python -m pytest -q

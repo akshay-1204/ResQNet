@@ -5,6 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database.database import engine
+from database_safety import assert_application_test_database
 from app.models.models import (
     User,
     Citizen,
@@ -20,10 +21,7 @@ from app.schemas.location import LocationResult
 
 def test_location_langgraph_workflow():
     # Use the dedicated test database only.
-    if engine.url.database != "resqnet_db":
-        raise RuntimeError(
-            "Unexpected development database configuration"
-        )
+    assert_application_test_database(engine)
 
     test_engine = create_engine(
         engine.url.set(database="resqnet_test_db")

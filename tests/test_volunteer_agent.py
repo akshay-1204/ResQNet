@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import Session
 
 from app.database.database import engine
+from database_safety import assert_application_test_database
 from app.models.models import (
     User,
     Citizen,
@@ -26,7 +27,7 @@ from app.ai.agents.volunteer_agent import (
 @pytest.fixture
 def volunteer_test_data():
     # Do not run against development or unexpected databases.
-    assert engine.url.database == "resqnet_db"
+    assert_application_test_database(engine)
 
     test_engine = create_engine(
         engine.url.set(database="resqnet_test_db")
