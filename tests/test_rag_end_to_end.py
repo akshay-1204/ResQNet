@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -42,13 +43,34 @@ def test_document_upload_process_search_and_answer(status_context, monkeypatch, 
     pdf = (Path(__file__).parent / "fixtures" / "synthetic_relief_policy.pdf").read_bytes()
 
     with TestClient(app) as client:
-        response = client.post("/documents/upload", files={"file": ("sample.pdf", pdf, "application/pdf")},
-                               data={"document_name": "MVP test document", "document_type": "POLICY", "access_level": "INTERNAL"})
+        response = client.post(
+            "/documents/upload",
+            files={"file": ("sample.pdf", pdf, "application/pdf")},
+            data={
+                "document_name": "MVP test document",
+                "document_type": "POLICY",
+                "access_level": "INTERNAL",
+                "metadata_json": json.dumps({
+                    "category": "GENERAL",
+                    "issuing_authority": "Synthetic test fixture",
+                    "authorized_roles": ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"],
+                    "scope_level": "NATIONAL",
+                }),
+            },
+        )
         assert response.status_code == 201, response.text
         document_id = response.json()["id"]
         processed = client.post(f"/documents/{document_id}/process")
         assert processed.status_code == 200, processed.text
         assert processed.json()["chunks_created"] > 0
+        versions = client.get(f"/documents/{document_id}/versions")
+        assert versions.status_code == 200, versions.text
+        version_id = versions.json()[0]["id"]
+        activated = client.post(
+            f"/documents/{document_id}/versions/{version_id}/activate"
+        )
+        assert activated.status_code == 200, activated.text
+        assert activated.json()["active_version_id"] == version_id
         legacy_chunk = DocumentChunk(document_id=document_id, chunk_content="Legacy model text",
                                      embedding=vector, page_number=1, chunk_metadata={"embedding_model": "other-model"})
         db.add(legacy_chunk)

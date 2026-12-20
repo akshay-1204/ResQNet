@@ -40,7 +40,9 @@ def make_eligible_test_volunteer(context, suffix):
         created = client.post(
             "/volunteers/",
             json={
-                "skills": ["SUPERVISOR_INTEGRATION_TEST_ONLY"],
+                # The synthetic request is for shelter support. Matching
+                # requires an explicitly declared matching skill.
+                "skills": ["SHELTER"],
                 "training_details": "Synthetic test-only training profile",
                 "operational_areas": ["Test District"],
             },
@@ -114,7 +116,7 @@ def make_eligible_test_volunteer(context, suffix):
                 },
                 "available_from": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
                 "available_until": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat(),
-                "skills": ["SUPERVISOR_INTEGRATION_TEST_ONLY"],
+                "skills": ["SHELTER"],
                 "capacity": 1,
             },
         )
@@ -244,10 +246,15 @@ def test_rejection_resumes_and_blocks_allocation(supervisor_context, monkeypatch
             f"/approvals/{proposal['id']}/decision",
             json={"decision": "REJECTED", "remarks": "Synthetic duplicate decision"},
         )
-        assert duplicate.status_code == 409
+        # Same-reviewer retries of the same decision are idempotent; a
+        # conflicting decision remains rejected by the endpoint.
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["decision"] == "REJECTED"
     with supervisor_http_client(db, ctx["coordinator"]) as client:
         allocation = client.post("/allocations/", json={"request_id": ctx["request_id"], **proposal["proposed_plan"]})
         assert allocation.status_code == 409
+        from app.models.models import Allocation
+        assert db.query(Allocation).filter_by(request_id=ctx["request_id"]).count() == 0
 
 
 def test_modified_plan_rolls_back_decision(supervisor_context, monkeypatch):

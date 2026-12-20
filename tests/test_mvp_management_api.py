@@ -45,5 +45,13 @@ def test_admin_management_workflows(status_context):
         assert db.get(Inventory, inventory.json()["id"]).available_quantity == 10
         disaster = client.post("/disasters/", json={"event_name": "MVP flood", "disaster_type": "FLOOD", "affected_location": "Test location", "severity": "HIGH", "started_at": datetime.now(timezone.utc).isoformat()})
         assert disaster.status_code == 201, disaster.text
-        assert client.patch(f"/disasters/{disaster.json()['id']}/status", json={"status": "CONTAINED"}).status_code == 200
+        # V2 requires activation with a versioned zone configuration and an
+        # active affected area before a disaster can enter RESPONSE. This
+        # test intentionally creates none of those prerequisites.
+        transition = client.patch(
+            f"/disasters/{disaster.json()['id']}/status",
+            json={"status": "CONTAINED"},
+        )
+        assert transition.status_code == 409, transition.text
+        assert client.get(f"/disasters/{disaster.json()['id']}").json()["status"] == "DRAFT"
         assert client.get("/audit-logs/").status_code == 200
