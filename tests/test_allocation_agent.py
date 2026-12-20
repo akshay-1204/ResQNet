@@ -99,6 +99,8 @@ def mock_agent_results():
                 damaged_quantity=0,
                 availability_checked_at=None,
                 offer_id=60,
+                reason="Verified test inventory offer",
+                limitations=[],
             )
         ],
         vehicle_candidates=[],

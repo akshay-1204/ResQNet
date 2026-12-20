@@ -3,11 +3,26 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.models import AgentRun, ApprovalRequest, Shelter, User, Vehicle, Volunteer
+from app.schemas.intake import IntakeResult
 from test_supervisor_integration import supervisor_context, supervisor_http_client
+
+
+def mock_intake_provider(monkeypatch):
+    """Keep proposal tests independent of the external NVIDIA service."""
+    monkeypatch.setattr(
+        "app.api.routes.supervisor.analyze_emergency_request",
+        lambda *args, **kwargs: IntakeResult(
+            location="Synthetic test location",
+            people_count=5,
+            assistance_required=["SHELTER"],
+            priority="MEDIUM",
+        ),
+    )
 
 
 def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeypatch):
     """Exercise the real API and database with a controlled AI recommendation."""
+    mock_intake_provider(monkeypatch)
     context = supervisor_context
     db = context["db"]
     shelter = Shelter(
@@ -105,6 +120,7 @@ def test_supervisor_proposal_forbidden_to_citizen(supervisor_context):
 
 
 def test_rejection_resumes_and_blocks_allocation(supervisor_context, monkeypatch):
+    mock_intake_provider(monkeypatch)
     ctx = supervisor_context
     db = ctx["db"]
     shelter = Shelter(name="Rejection test", address="Test", manager_id=ctx["coordinator"].id,
@@ -130,6 +146,7 @@ def test_rejection_resumes_and_blocks_allocation(supervisor_context, monkeypatch
 
 
 def test_modified_plan_rolls_back_decision(supervisor_context, monkeypatch):
+    mock_intake_provider(monkeypatch)
     ctx = supervisor_context
     db = ctx["db"]
     shelter = Shelter(name="Tamper test", address="Test", manager_id=ctx["coordinator"].id,
@@ -154,6 +171,7 @@ def test_modified_plan_rolls_back_decision(supervisor_context, monkeypatch):
 
 
 def test_checkpoint_failure_rolls_back_proposal(supervisor_context, monkeypatch):
+    mock_intake_provider(monkeypatch)
     ctx = supervisor_context
     db = ctx["db"]
     shelter = Shelter(name="Checkpoint failure", address="Test", manager_id=ctx["coordinator"].id,
