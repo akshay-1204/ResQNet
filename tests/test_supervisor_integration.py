@@ -163,8 +163,10 @@ def test_real_supervisor_workflow_is_read_only(supervisor_context):
     assert result.volunteer.request_id == result.request_id
     assert result.allocation.request_id == result.request_id
 
-    # No policy document or question was supplied.
-    assert result.policy is None
+    # The Supervisor always invokes policy retrieval for applicable evidence;
+    # without reviewed evidence, it returns a safe manual-review result.
+    assert result.policy is not None
+    assert result.policy.evidence_found is False
 
     assert result.requires_human_approval is True
     assert result.allocation_created is False
@@ -274,7 +276,8 @@ def test_supervisor_api_coordinator_success(supervisor_context):
     assert data["volunteer"]["request_id"] == request_id
     assert data["allocation"]["request_id"] == request_id
 
-    assert data["policy"] is None
+    assert data["policy"] is not None
+    assert data["policy"]["evidence_found"] is False
     assert data["requires_human_approval"] is True
     assert data["allocation_created"] is False
     assert data["inventory_reserved"] is False

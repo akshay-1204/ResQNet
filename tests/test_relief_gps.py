@@ -72,6 +72,7 @@ def test_relief_request_gps_integration():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    supported_relief_categories=["FOOD", "WATER", "RESCUE"],
                 )
                 db.add(disaster)
                 db.flush()

@@ -68,6 +68,7 @@ def test_context():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    supported_relief_categories=["FOOD"],
                 )
                 db.add(disaster)
                 db.flush()

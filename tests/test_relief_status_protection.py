@@ -78,6 +78,7 @@ def status_context():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    supported_relief_categories=["FOOD", "WATER", "RESCUE", "SHELTER"],
                 )
                 db.add(disaster)
                 db.flush()
@@ -164,13 +165,13 @@ def test_under_review_status_allowed(status_context):
         )
 
     assert response.status_code == 200, response.text
-    assert response.json()["status"] == "UNDER_REVIEW"
+    assert response.json()["status"] == "MANUAL_REVIEW"
 
     db.expire_all()
 
     saved_request = db.get(ReliefRequest, request_id)
 
-    assert saved_request.status == "UNDER_REVIEW"
+    assert saved_request.status == "MANUAL_REVIEW"
 
 
 def test_citizen_cannot_update_request_status(status_context):
@@ -426,7 +427,7 @@ def test_non_allocation_approval_cannot_approve_relief_request(
 
     # Approving a policy review must not authorize
     # relief allocation or change the request status.
-    assert saved_request.status == "PENDING"
+    assert saved_request.status == "SUBMITTED"
 
 
 def test_malformed_allocation_approval_plan_rejected(
@@ -1159,6 +1160,7 @@ def test_inventory_reservation_and_cancellation(status_context):
 
         # Increase stock, then create the approved allocation.
         saved_inventory.available_quantity = 30
+        saved_inventory.physical_quantity = 30
         db.flush()
 
         created = client.post(

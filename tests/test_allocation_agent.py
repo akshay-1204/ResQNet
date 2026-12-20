@@ -101,6 +101,8 @@ def mock_agent_results():
         recommended_volunteers=[
             SimpleNamespace(
                 volunteer_id=20,
+                public_reference_id="RSQ-VOL-QA-000020",
+                available_capacity=1,
                 reason="Verified available volunteer",
             )
         ],

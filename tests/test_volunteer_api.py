@@ -138,11 +138,9 @@ def test_volunteer_profile_availability_and_verification_api():
                                 f"/volunteers/{volunteer_id}/verification",
                                 json={"verification_status": "VERIFIED"},
                             )
-                            assert verified.status_code == 200, verified.text
-                            assert (
-                                verified.json()["verification_status"]
-                                == "VERIFIED"
-                            )
+                            # Administrator role alone cannot bypass the
+                            # identity, phone, profile and readiness gates.
+                            assert verified.status_code == 409, verified.text
 
                             duplicate = client.post(
                                 "/volunteers/",
@@ -155,7 +153,7 @@ def test_volunteer_profile_availability_and_verification_api():
 
                     stored_profile = db.get(Volunteer, volunteer_id)
                     assert stored_profile.availability_status == "UNAVAILABLE"
-                    assert stored_profile.verification_status == "VERIFIED"
+                    assert stored_profile.verification_status == "PENDING"
             finally:
                 if transaction.is_active:
                     transaction.rollback()
