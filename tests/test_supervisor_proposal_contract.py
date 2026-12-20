@@ -7,6 +7,12 @@ from pydantic import ValidationError
 
 from app.schemas.supervisor_agent import SupervisorProposalInput
 
+PRIVATE_RUNNER = Path(__file__).resolve().parents[1] / ".resqnet_qa_agentic_acceptance.py"
+PRIVATE_RUNNER_SKIP = pytest.mark.skipif(
+    not PRIVATE_RUNNER.is_file(),
+    reason="owner-only QA acceptance runner is intentionally excluded from published CI",
+)
+
 
 class _Response:
     def __init__(self, detail, status_code=422):
@@ -18,7 +24,7 @@ class _Response:
 
 
 def _runner_error_summary():
-    source = Path(__file__).resolve().parents[1] / ".resqnet_qa_agentic_acceptance.py"
+    source = PRIVATE_RUNNER
     tree = ast.parse(source.read_text(encoding="utf-8"))
     function = next(
         node for node in tree.body
@@ -31,7 +37,7 @@ def _runner_error_summary():
 
 
 def _runner_policy_selection_fields():
-    source = Path(__file__).resolve().parents[1] / ".resqnet_qa_agentic_acceptance.py"
+    source = PRIVATE_RUNNER
     tree = ast.parse(source.read_text(encoding="utf-8"))
     function = next(
         node for node in tree.body
@@ -62,6 +68,7 @@ def test_supervisor_schema_requires_policy_document_and_question_together():
     assert valid.policy_question == "synthetic-only diagnostic marker"
 
 
+@PRIVATE_RUNNER_SKIP
 def test_runner_reports_safe_policy_pair_validation_without_echoing_values():
     summarize = _runner_error_summary()
     response = _Response([{
@@ -76,6 +83,7 @@ def test_runner_reports_safe_policy_pair_validation_without_echoing_values():
     assert "PRIVATE_MARKER" not in category
 
 
+@PRIVATE_RUNNER_SKIP
 def test_runner_reports_only_allowlisted_validation_fields_and_types():
     summarize = _runner_error_summary()
     response = _Response([{
@@ -89,12 +97,14 @@ def test_runner_reports_only_allowlisted_validation_fields_and_types():
     assert "PRIVATE_MARKER" not in category
 
 
+@PRIVATE_RUNNER_SKIP
 def test_runner_maps_known_reviewer_business_error_to_safe_code():
     summarize = _runner_error_summary()
     code, category = summarize(_Response("Reviewer must be an active administrator"))
     assert (code, category) == ("REVIEWER_NOT_ACTIVE_ADMIN", "SUPERVISOR_REVIEWER_RULE")
 
 
+@PRIVATE_RUNNER_SKIP
 def test_runner_does_not_explicitly_select_non_applicable_qa_policy():
     select = _runner_policy_selection_fields()
     assert select("SYNTHETIC_QA_ONLY", 17) == {}

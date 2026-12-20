@@ -1,11 +1,17 @@
 from pathlib import Path
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+PRIVATE_RUNNER = ROOT / ".resqnet_qa_agentic_acceptance.py"
+pytestmark = pytest.mark.skipif(
+    not PRIVATE_RUNNER.is_file(),
+    reason="owner-only QA acceptance runner is intentionally excluded from published CI",
+)
 
 
 def _operational_resume_source() -> str:
-    source = (ROOT / ".resqnet_qa_agentic_acceptance.py").read_text(encoding="utf-8-sig")
+    source = PRIVATE_RUNNER.read_text(encoding="utf-8-sig")
     start = source.index("if resume_approved_operations:")
     end = source.index("if resume_pending_hitl:", start)
     return source[start:end]
@@ -48,14 +54,14 @@ def test_dispatched_resume_never_calls_dispatch_again_and_inspects_responder_ref
     branch = _operational_resume_source()
     assert 'elif initial_allocation_status == "DISPATCHED"' in branch
     assert "already DISPATCHED; dispatch endpoint not called" in branch
-    source = (ROOT / ".resqnet_qa_agentic_acceptance.py").read_text(encoding="utf-8-sig")
+    source = PRIVATE_RUNNER.read_text(encoding="utf-8-sig")
     assert "allocation_responder_refs:volunteer:" in source
     assert "proposal_responder_refs:volunteer:" in source
     assert "allocation has no responder reference; dispatch does not create assignments" in source
 
 
 def test_read_only_responder_diagnostic_reports_matching_gates_without_mutation():
-    source = (ROOT / ".resqnet_qa_agentic_acceptance.py").read_text(encoding="utf-8-sig")
+    source = PRIVATE_RUNNER.read_text(encoding="utf-8-sig")
     start = source.index('if "--inspect-approved-qa-operations" in sys.argv:')
     end = source.index('                else:\n                    checkpoint_count', start)
     diagnostic = source[start:end]

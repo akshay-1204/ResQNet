@@ -219,6 +219,61 @@ jobs:
               print(f"MIGRATION_AND_VECTOR_CHECK=PASS; target={database}; pgvector={extversion}; dimensions={dimensions}")
           PY
 
+      - name: Initialize LangGraph checkpoint tables in disposable test database
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from sqlalchemy import create_engine, text
+          from sqlalchemy.engine import make_url
+
+          base = make_url(os.environ["DATABASE_URL"])
+          expected_port = int(os.environ["RESQNET_CI_DATABASE_PORT"])
+          nonce = os.environ.get("RESQNET_CI_DATABASE_NONCE", "")
+          target = base.set(database="resqnet_test_db")
+          if base.host != "127.0.0.1" or base.port != expected_port or base.database != "resqnet_ci_app_db" or base.password is not None:
+              raise SystemExit("CI checkpoint base target check failed")
+          engine = create_engine(target, hide_parameters=True)
+          with engine.connect() as connection:
+              actual = connection.execute(text("SELECT current_database()")).scalar_one()
+              marker = connection.execute(
+                  text("SELECT nonce FROM public.resqnet_ci_identity_guard WHERE database_name = :name"),
+                  {"name": "resqnet_test_db"},
+              ).scalar_one_or_none()
+              if actual != "resqnet_test_db" or marker != nonce or len(nonce) < 32:
+                  raise SystemExit("CI checkpoint database identity attestation failed")
+          engine.dispose()
+
+          environment = os.environ.copy()
+          target_url = target.render_as_string(hide_password=False)
+          environment["DATABASE_URL"] = target_url
+          environment["RESQNET_MIGRATION_DATABASE_URL"] = target_url
+          result = subprocess.run(
+              (sys.executable, "-m", "app.ai.workflows.setup_checkpoints", "--database", "resqnet_test_db"),
+              env=environment, capture_output=True, text=True,
+          )
+          if result.returncode != 0:
+              raise SystemExit("LangGraph checkpoint initialization failed; details suppressed")
+
+          engine = create_engine(target, hide_parameters=True)
+          expected_tables = {"checkpoint_migrations", "checkpoints", "checkpoint_blobs", "checkpoint_writes"}
+          with engine.connect() as connection:
+              actual = connection.execute(text("SELECT current_database()")).scalar_one()
+              marker = connection.execute(
+                  text("SELECT nonce FROM public.resqnet_ci_identity_guard WHERE database_name = :name"),
+                  {"name": "resqnet_test_db"},
+              ).scalar_one_or_none()
+              tables = set(connection.execute(text(
+                  "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+              )).scalars())
+              if actual != "resqnet_test_db" or marker != nonce or not expected_tables.issubset(tables):
+                  raise SystemExit("LangGraph checkpoint table verification failed")
+          engine.dispose()
+          print("LANGGRAPH_CHECKPOINT_SETUP=PASS; verified disposable test database")
+          PY
+
       - name: Run automated regression suite
         env:
           RESQNET_EMAIL_CAPTURE_DIRECTORY: ${{ runner.temp }}/resqnet-ci-mail
