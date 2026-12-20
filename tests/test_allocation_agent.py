@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.models.models import (
+    DisasterEvent,
     ReliefRequest,
     Shelter,
     Volunteer,
@@ -27,8 +28,17 @@ def make_test_db(
     objects = {
         (ReliefRequest, 1): SimpleNamespace(
             id=1,
+            disaster_id=2,
             people_count=5,
-            status="PENDING",
+            status="SUBMITTED",
+            assistance_type=["FOOD"],
+            resource_requirements={},
+            public_reference_id="RSQ-REQ-QA-000001",
+        ),
+        (DisasterEvent, 2): SimpleNamespace(
+            id=2,
+            public_reference_id="RSQ-DIS-QA-000001",
+            zone_config_version=1,
         ),
         (Shelter, 10): SimpleNamespace(
             id=10,

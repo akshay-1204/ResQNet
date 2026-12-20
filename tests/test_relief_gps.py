@@ -96,6 +96,7 @@ def test_relief_request_gps_integration():
                         # TEST 1: Create relief request with GPS.
                         response = client.post(
                             "/relief-requests/",
+                            headers={"Idempotency-Key": "gps-test-with-location"},
                             json={
                                 "disaster_id": disaster_id,
                                 "description": "Five people need rescue",
@@ -129,6 +130,7 @@ def test_relief_request_gps_integration():
                         # TEST 2: Create relief request without GPS.
                         response_without_gps = client.post(
                             "/relief-requests/",
+                            headers={"Idempotency-Key": "gps-test-without-location"},
                             json={
                                 "disaster_id": disaster_id,
                                 "description": "Three people need food",
@@ -212,6 +214,7 @@ def test_relief_request_gps_integration():
                         # when the request has no GPS coordinates.
                         third_response = client.post(
                             "/relief-requests/",
+                            headers={"Idempotency-Key": "gps-test-third-request"},
                             json={
                                 "disaster_id": disaster_id,
                                 "description": "Two people need water",

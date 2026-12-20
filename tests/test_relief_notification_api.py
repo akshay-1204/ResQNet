@@ -123,6 +123,7 @@ def test_citizen_request_creates_notification(test_context):
     with TestClient(app) as client:
         response = client.post(
             "/relief-requests/",
+            headers={"Idempotency-Key": "notification-api-create"},
             json=request_payload(test_context["disaster_id"]),
         )
 
@@ -188,6 +189,7 @@ def test_notification_failure_rolls_back_request(test_context):
         ) as client:
             response = client.post(
                 "/relief-requests/",
+                headers={"Idempotency-Key": "notification-api-rollback"},
                 json=request_payload(test_context["disaster_id"]),
             )
 
@@ -240,6 +242,7 @@ def test_volunteer_cannot_create_citizen_request(test_context):
     with TestClient(app) as client:
         response = client.post(
             "/relief-requests/",
+            headers={"Idempotency-Key": "notification-api-volunteer-denied"},
             json=request_payload(test_context["disaster_id"]),
         )
 
@@ -262,6 +265,7 @@ def test_request_creation_does_not_send_smtp(test_context):
         with TestClient(app) as client:
             response = client.post(
                 "/relief-requests/",
+                headers={"Idempotency-Key": "notification-api-no-smtp"},
                 json=request_payload(test_context["disaster_id"]),
             )
 

@@ -155,7 +155,7 @@ def test_real_supervisor_workflow_is_read_only(supervisor_context):
     )
 
     assert result.request_id == supervisor_context["request_id"]
-    assert result.request_status == "PENDING"
+    assert result.request_status == "SUBMITTED"
 
     assert result.location is not None
     assert result.shelter.request_id == result.request_id
@@ -266,7 +266,7 @@ def test_supervisor_api_coordinator_success(supervisor_context):
     data = response.json()
 
     assert data["request_id"] == request_id
-    assert data["request_status"] == "PENDING"
+    assert data["request_status"] == "SUBMITTED"
 
     assert data["location"] is not None
     assert data["shelter"]["request_id"] == request_id

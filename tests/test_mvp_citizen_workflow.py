@@ -36,7 +36,7 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
             citizen_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
             profile = client.post("/citizens/", headers=citizen_headers, json={"location": "Test location"})
             assert profile.status_code == 201, profile.text
-            request = client.post("/relief-requests/", headers=citizen_headers, json={
+            request = client.post("/relief-requests/", headers={**citizen_headers, "Idempotency-Key": f"mvp-shelter-{suffix}"}, json={
                 "disaster_id": disaster_id, "description": "Test group needs shelter",
                 "location": "Test location", "people_count": 3, "assistance_type": assistance_type,
                 "latitude": 17.38, "longitude": 78.48,

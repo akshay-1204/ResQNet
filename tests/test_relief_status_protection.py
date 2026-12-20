@@ -140,7 +140,7 @@ def test_protected_status_rejected(
     with TestClient(app) as client:
         response = client.patch(
             f"/relief-requests/{request_id}/status",
-            json={"status": protected_status},
+            json={"status": protected_status, "reason": "Synthetic status protection test"},
         )
 
     assert response.status_code == 409, response.text
@@ -150,7 +150,7 @@ def test_protected_status_rejected(
     saved_request = db.get(ReliefRequest, request_id)
 
     assert saved_request is not None
-    assert saved_request.status == "PENDING"
+    assert saved_request.status == "SUBMITTED"
 
 
 def test_under_review_status_allowed(status_context):
@@ -160,7 +160,7 @@ def test_under_review_status_allowed(status_context):
     with TestClient(app) as client:
         response = client.patch(
             f"/relief-requests/{request_id}/status",
-            json={"status": "UNDER_REVIEW"},
+            json={"status": "UNDER_REVIEW", "reason": "Synthetic manual review test"},
         )
 
     assert response.status_code == 200, response.text
@@ -188,7 +188,7 @@ def test_citizen_cannot_update_request_status(status_context):
     with TestClient(app) as client:
         response = client.patch(
             f"/relief-requests/{request_id}/status",
-            json={"status": "UNDER_REVIEW"},
+            json={"status": "UNDER_REVIEW", "reason": "Synthetic unauthorized status test"},
         )
 
     assert response.status_code == 403, response.text
@@ -197,7 +197,7 @@ def test_citizen_cannot_update_request_status(status_context):
 
     saved_request = db.get(ReliefRequest, request_id)
 
-    assert saved_request.status == "PENDING"
+    assert saved_request.status == "SUBMITTED"
 from datetime import datetime, timezone
 from uuid import uuid4
 

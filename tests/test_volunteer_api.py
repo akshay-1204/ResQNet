@@ -111,18 +111,14 @@ def test_volunteer_profile_availability_and_verification_api():
                             assert updated.json()["skills"] == ["RESCUE"]
                             assert (
                                 updated.json()["availability_status"]
-                                == "AVAILABLE"
+                                == "UNAVAILABLE"
                             )
 
                             availability = client.patch(
                                 "/volunteers/me/availability",
                                 json={"availability_status": "ON_DUTY"},
                             )
-                            assert availability.status_code == 200
-                            assert (
-                                availability.json()["availability_status"]
-                                == "ON_DUTY"
-                            )
+                            assert availability.status_code == 409
 
                             active_user = coordinator_user
                             directory = client.get("/volunteers/")
@@ -158,7 +154,7 @@ def test_volunteer_profile_availability_and_verification_api():
                         test_app.dependency_overrides.clear()
 
                     stored_profile = db.get(Volunteer, volunteer_id)
-                    assert stored_profile.availability_status == "ON_DUTY"
+                    assert stored_profile.availability_status == "UNAVAILABLE"
                     assert stored_profile.verification_status == "VERIFIED"
             finally:
                 if transaction.is_active:

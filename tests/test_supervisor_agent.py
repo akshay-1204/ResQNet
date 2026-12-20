@@ -31,8 +31,12 @@ def make_db(role="RELIEF_COORDINATOR", active=True):
 
     request = SimpleNamespace(
         id=1,
+        citizen_id=20,
+        disaster_id=30,
         people_count=5,
-        status="PENDING",
+        status="SUBMITTED",
+        assistance_type=["FOOD"],
+        resource_requirements={},
     )
 
     def get_object(model, object_id):
@@ -167,7 +171,7 @@ def test_coordinator_generates_combined_result(agent_mocks):
     )
 
     assert result.request_id == 1
-    assert result.request_status == "PENDING"
+    assert result.request_status == "SUBMITTED"
 
     assert result.location.requested_location == "Test Location"
     assert result.shelter.request_id == 1
