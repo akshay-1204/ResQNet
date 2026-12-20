@@ -199,7 +199,7 @@ def test_volunteer_profile_availability_and_verification_api():
                                 headers=volunteer_headers,
                                 json={"skills": ["RESCUE"]},
                             )
-                            assert duplicate.status_code == 403
+                            assert duplicate.status_code == 409
 
                     finally:
                         test_app.dependency_overrides.clear()

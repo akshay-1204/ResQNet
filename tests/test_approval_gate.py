@@ -875,6 +875,7 @@ def test_completed_workflow_cannot_resume_again(
     ctx["approval"].decision = "APPROVED"
     ctx["approval"].approved_by = ctx["coordinator_id"]
     ctx["approval"].decided_at = datetime.now(timezone.utc)
+    ctx["db"].get(ReliefRequest, ctx["request_id"]).status = "APPROVED"
     ctx["db"].flush()
 
     with connect(connection_url, autocommit=True) as conn:

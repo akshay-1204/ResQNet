@@ -22,7 +22,7 @@ def test_document_upload_process_search_and_answer(status_context, monkeypatch, 
         ),
     )
     monkeypatch.setattr(
-        "app.services.document_processing_service.generate_document_embeddings",
+        "app.services.knowledge_service.generate_document_embeddings",
         lambda texts: [vector for _ in texts],
     )
     monkeypatch.setattr("app.services.retrieval_service.generate_query_embedding", lambda query: vector)

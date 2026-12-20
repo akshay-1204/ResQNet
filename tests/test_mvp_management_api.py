@@ -35,7 +35,14 @@ def test_admin_management_workflows(status_context):
         assert resource.status_code == 201, resource.text
         inventory = client.post("/inventory/", json={"organization_id": org_id, "resource_id": resource.json()["id"], "available_quantity": 10, "reserved_quantity": 0})
         assert inventory.status_code == 201, inventory.text
-        assert client.put(f"/inventory/{inventory.json()['id']}", json={"available_quantity": 12}).status_code == 200
+        blocked_inventory_update = client.put(
+            f"/inventory/{inventory.json()['id']}",
+            json={"available_quantity": 12},
+        )
+        assert blocked_inventory_update.status_code == 409
+        from app.models.models import Inventory
+        db.expire_all()
+        assert db.get(Inventory, inventory.json()["id"]).available_quantity == 10
         disaster = client.post("/disasters/", json={"event_name": "MVP flood", "disaster_type": "FLOOD", "affected_location": "Test location", "severity": "HIGH", "started_at": datetime.now(timezone.utc).isoformat()})
         assert disaster.status_code == 201, disaster.text
         assert client.patch(f"/disasters/{disaster.json()['id']}/status", json={"status": "CONTAINED"}).status_code == 200

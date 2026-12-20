@@ -634,7 +634,7 @@ def test_complete_human_approval_to_allocation_workflow(
         # Step 4: Reject a second decision.
         repeated_decision = client.patch(
             f"/approvals/{approval_id}/decision",
-            json={"decision": "REJECTED"},
+            json={"decision": "REJECTED", "remarks": "Synthetic duplicate decision"},
         )
 
         assert repeated_decision.status_code == 409, (
@@ -819,19 +819,26 @@ def test_allocation_valid_lifecycle_and_terminal_state(
 
         assert reopened.status_code == 409, reopened.text
 
-        # Cancellation remains unavailable from the still-approved state.
+        # Cancellation is supported before dispatch; terminal allocations
+        # cannot be reopened by a generic status update.
         cancelled = client.patch(
             f"/allocations/{allocation_id}/status",
             json={"status": "CANCELLED"},
         )
 
-        assert cancelled.status_code == 409, cancelled.text
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["status"] == "CANCELLED"
+        reopened = client.patch(
+            f"/allocations/{allocation_id}/status",
+            json={"status": "IN_PROGRESS"},
+        )
+        assert reopened.status_code == 409, reopened.text
 
     db.expire_all()
 
     saved = db.get(Allocation, allocation_id)
 
-    assert saved.status == "APPROVED"
+    assert saved.status == "CANCELLED"
 
 
 def test_shelter_rejects_group_exceeding_capacity(
@@ -937,7 +944,8 @@ def test_successful_allocation_reserves_shelter_capacity(
     saved_shelter = db.get(Shelter, shelter.id)
 
     # 10 occupied + 5 newly reserved spaces
-    assert saved_shelter.current_occupancy == 15
+    assert saved_shelter.current_occupancy == 10
+    assert saved_shelter.reserved_occupancy == 5
 
     assert (
         db.query(Allocation)
@@ -970,6 +978,8 @@ def test_cancelling_allocation_releases_shelter_capacity(
         longitude=78.4867,
         facilities=["FOOD", "WATER"],
         status="ACTIVE",
+        operational_status="OPERATIONAL",
+        operationally_suitable=True,
     )
 
     db.add(shelter)
@@ -992,7 +1002,8 @@ def test_cancelling_allocation_releases_shelter_capacity(
 
         db.expire_all()
 
-        assert db.get(Shelter, shelter.id).current_occupancy == 15
+        assert db.get(Shelter, shelter.id).current_occupancy == 10
+        assert db.get(Shelter, shelter.id).reserved_occupancy == 5
 
         cancelled = client.patch(
             f"/allocations/{allocation_id}/status",
@@ -1006,6 +1017,7 @@ def test_cancelling_allocation_releases_shelter_capacity(
 
         # Five previously reserved spaces must be released.
         assert db.get(Shelter, shelter.id).current_occupancy == 10
+        assert db.get(Shelter, shelter.id).reserved_occupancy == 0
 
         # Cancelling twice must never release spaces twice.
         repeated = client.patch(

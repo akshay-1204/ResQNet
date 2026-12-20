@@ -79,10 +79,15 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
             assert allocated.status_code == 200, allocated.text
             if chosen_shelter:
                 db.refresh(chosen_shelter)
-                assert chosen_shelter.current_occupancy == original_occupancy + 3
+                assert chosen_shelter.current_occupancy == original_occupancy
+                assert chosen_shelter.reserved_occupancy == 3
             allocation_id = allocated.json()["id"]
             dispatched = client.post(f"/allocations/{allocation_id}/dispatch", headers=staff_headers)
             assert dispatched.status_code == 200, dispatched.text
+            if chosen_shelter:
+                db.refresh(chosen_shelter)
+                assert chosen_shelter.current_occupancy == original_occupancy + 3
+                assert chosen_shelter.reserved_occupancy == 0
             tracking = client.get("/relief-requests/my-requests", headers=citizen_headers)
             assert tracking.status_code == 200
             assert next(item for item in tracking.json() if item["id"] == request_id)["status"] == "DISPATCHED"

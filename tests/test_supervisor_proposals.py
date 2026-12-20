@@ -86,6 +86,11 @@ def make_eligible_test_volunteer(context, suffix):
             },
         )
         assert phone.status_code == 200, phone.text
+        under_review = client.patch(
+            f"/volunteers/{volunteer_id}/verification",
+            json={"verification_status": "UNDER_REVIEW", "remarks": "Synthetic review started"},
+        )
+        assert under_review.status_code == 200, under_review.text
         approval = client.patch(
             f"/volunteers/{volunteer_id}/verification",
             json={"verification_status": "VERIFIED", "remarks": "Synthetic test review completed"},
@@ -178,7 +183,8 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
         assert allocation.status_code == 200, allocation.text
         assert allocation.json()["id"]
         db.refresh(shelter)
-        assert shelter.current_occupancy == 5
+        assert shelter.current_occupancy == 0
+        assert shelter.reserved_occupancy == 5
         db.refresh(volunteer)
         assert volunteer.availability_status == "ON_DUTY"
         db.refresh(vehicle)
@@ -194,6 +200,8 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
         assert repeated.status_code == 200, repeated.text
         cancelled = client.patch(f"/allocations/{allocation.json()['id']}/status", json={"status": "CANCELLED"})
         assert cancelled.status_code == 200, cancelled.text
+        db.refresh(shelter)
+        assert shelter.reserved_occupancy == 0
         db.refresh(volunteer)
         assert volunteer.availability_status == "AVAILABLE"
         db.refresh(vehicle)
@@ -232,7 +240,11 @@ def test_rejection_resumes_and_blocks_allocation(supervisor_context, monkeypatch
         decision = admin_client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "REJECTED", "remarks": "Synthetic rejection reason"})
         assert decision.status_code == 200, decision.text
         assert admin_client.get(f"/approvals/{proposal['id']}/workflow").json()["status"] == "REJECTED"
-        assert admin_client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "REJECTED"}).status_code == 409
+        duplicate = admin_client.patch(
+            f"/approvals/{proposal['id']}/decision",
+            json={"decision": "REJECTED", "remarks": "Synthetic duplicate decision"},
+        )
+        assert duplicate.status_code == 409
     with supervisor_http_client(db, ctx["coordinator"]) as client:
         allocation = client.post("/allocations/", json={"request_id": ctx["request_id"], **proposal["proposed_plan"]})
         assert allocation.status_code == 409
