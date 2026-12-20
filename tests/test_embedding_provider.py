@@ -12,6 +12,7 @@ from app.services.embedding_service import (
     provider_health,
     validate_embedding,
 )
+from app.services.embedding_catalog import lock_embedding_profile
 
 
 def _vector(size=EMBEDDING_DIMENSION):
@@ -134,3 +135,29 @@ def test_gemini_rate_limit_retries_and_recovers(monkeypatch):
     vectors = _gemini_embed(["synthetic"], EmbeddingProfile("GEMINI", "gemini-embedding-001"), "RETRIEVAL_QUERY")
     assert len(vectors[0]) == 2048
     assert calls == 2
+
+
+@pytest.mark.parametrize("dialect", ["postgresql", "sqlite"])
+def test_embedding_profile_lock_is_shared_only_on_postgresql(dialect):
+    class Bind:
+        class Dialect:
+            name = dialect
+        dialect = Dialect()
+
+    class Session:
+        def __init__(self):
+            self.calls = []
+
+        def get_bind(self):
+            return Bind()
+
+        def execute(self, statement, parameters):
+            self.calls.append((str(statement), parameters))
+
+    session = Session()
+    lock_embedding_profile(session)
+    if dialect == "postgresql":
+        assert len(session.calls) == 1
+        assert "pg_advisory_xact_lock" in session.calls[0][0]
+    else:
+        assert session.calls == []

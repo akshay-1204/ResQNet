@@ -120,7 +120,19 @@ partial_doc = Document(
     applicability={"category": "GENERAL", "scope_level": "NATIONAL"},
     authorized_roles=["ADMIN"],
 )
-session.add_all([complete_doc, partial_doc])
+archived_doc = Document(
+    document_name="CI synthetic archived policy",
+    file_path="synthetic-ci://archived",
+    document_type="POLICY",
+    access_level="PUBLIC_POLICY",
+    uploaded_by=admin.id,
+    sha256="e" * 64,
+    document_status="ARCHIVED",
+    archived_at=datetime.now(timezone.utc),
+    applicability={"category": "GENERAL", "scope_level": "NATIONAL"},
+    authorized_roles=["ADMIN"],
+)
+session.add_all([complete_doc, partial_doc, archived_doc])
 session.flush()
 complete_version = DocumentVersion(
     document_id=complete_doc.id,
@@ -158,7 +170,21 @@ partial_version = DocumentVersion(
     total_chunks=2,
     embedded_chunks=1,
 )
-session.add_all([complete_version, partial_version])
+archived_version = DocumentVersion(
+    document_id=archived_doc.id,
+    version_number=1,
+    file_hash="f" * 64,
+    original_filename="synthetic-archived-policy.pdf",
+    storage_path="synthetic-ci://archived",
+    uploaded_by=admin.id,
+    metadata_json={"document_name": "CI synthetic archived policy", "authorized_roles": ["ADMIN"],
+                   "category": "GENERAL", "scope_level": "NATIONAL"},
+    processing_status="ARCHIVED",
+    is_active=False,
+    total_chunks=1,
+    embedded_chunks=1,
+)
+session.add_all([complete_version, partial_version, archived_version])
 session.flush()
 complete_doc.active_version_id = complete_version.id
 partial_doc.active_version_id = partial_version.id
@@ -192,6 +218,15 @@ session.add_all([
         chunk_index=0,
         chunk_metadata={"embedding_model": "nvidia/nemotron-3.5-embed-1b", "source_locator": "page:1"},
     ),
+    DocumentChunk(
+        document_id=archived_doc.id,
+        document_version_id=archived_version.id,
+        chunk_content="Synthetic archived policy paragraph for restoration coverage.",
+        embedding=v2,
+        page_number=1,
+        chunk_index=0,
+        chunk_metadata={"embedding_model": "nvidia/nemotron-3.5-embed-1b", "source_locator": "page:archived"},
+    ),
 ])
 session.commit()
 session.close()
@@ -215,6 +250,13 @@ if len(legacy_sets) != 1 or legacy_sets[0].expected_chunks != 2 or legacy_sets[0
     raise SystemExit("EMBEDDING_BACKFILL=FAIL; complete legacy set not backfilled exactly once")
 if session.query(DocumentEmbeddingSet).filter_by(document_version_id=partial_version.id).count() != 0:
     raise SystemExit("EMBEDDING_BACKFILL=FAIL; incomplete historical version was backfilled")
+archived_sets = session.query(DocumentEmbeddingSet).filter_by(
+    document_version_id=archived_version.id, provider="NVIDIA",
+    model="nvidia/nemotron-3.5-embed-1b", dimensions=2048,
+    status="READY", is_legacy_backfill=True,
+).all()
+if len(archived_sets) != 1 or archived_sets[0].embedded_chunks != 1:
+    raise SystemExit("EMBEDDING_BACKFILL=FAIL; complete archived legacy version was not preserved")
 sidecars = session.query(DocumentChunkEmbedding).filter_by(embedding_set_id=legacy_sets[0].id).order_by(
     DocumentChunkEmbedding.document_chunk_id
 ).all()
@@ -238,14 +280,14 @@ if not revision_is("d71a6c4f208e"):
     raise SystemExit("EMBEDDING_DOWNGRADE=FAIL; legacy-only downgrade did not complete")
 engine = create_engine(TARGET, hide_parameters=True)
 with engine.connect() as connection:
-    if connection.execute(text("SELECT COUNT(*) FROM documents")).scalar_one() != 2:
+    if connection.execute(text("SELECT COUNT(*) FROM documents")).scalar_one() != 3:
         raise SystemExit("EMBEDDING_DOWNGRADE=FAIL; original documents changed")
-    if connection.execute(text("SELECT COUNT(*) FROM document_versions")).scalar_one() != 2:
+    if connection.execute(text("SELECT COUNT(*) FROM document_versions")).scalar_one() != 3:
         raise SystemExit("EMBEDDING_DOWNGRADE=FAIL; original versions changed")
-    if connection.execute(text("SELECT COUNT(*) FROM document_chunks")).scalar_one() != 3:
+    if connection.execute(text("SELECT COUNT(*) FROM document_chunks")).scalar_one() != 4:
         raise SystemExit("EMBEDDING_DOWNGRADE=FAIL; original chunks changed")
     locators = connection.execute(text("SELECT metadata->>'source_locator' FROM document_chunks ORDER BY id")).scalars().all()
-    if not {"page:1", "page:2"}.issubset(set(locators)):
+    if not {"page:1", "page:2", "page:archived"}.issubset(set(locators)):
         raise SystemExit("EMBEDDING_DOWNGRADE=FAIL; citations changed")
 engine.dispose()
 migrate("head")

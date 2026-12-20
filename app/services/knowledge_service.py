@@ -19,7 +19,7 @@ from app.services.pdf_service import extract_text_from_pdf
 from app.services.docx_service import extract_text_from_docx
 from app.services.chunking_service import chunk_document_pages
 from app.services.embedding_service import (EmbeddingProviderError, generate_document_embeddings, get_embedding_profile, validate_embedding)
-from app.services.embedding_catalog import (complete_set, get_or_create_set, mark_set_progress, store_vector, vector_for_chunk)
+from app.services.embedding_catalog import (complete_set, get_or_create_set, lock_embedding_profile, mark_set_progress, store_vector, vector_for_chunk)
 
 
 def _require_admin_actor(db: Session, user_id: int) -> User:
@@ -470,6 +470,7 @@ def cancel_ingestion(db: Session, job_id: int, *, actor_user_id: int) -> Ingesti
 
 def activate_policy_version(db: Session, document_id: int, version_id: int, *, actor_user_id: int) -> Document:
     _require_admin_actor(db, actor_user_id)
+    lock_embedding_profile(db)
     document = db.query(Document).filter(Document.id == document_id).with_for_update().first()
     version = db.query(DocumentVersion).filter(
         DocumentVersion.id == version_id,

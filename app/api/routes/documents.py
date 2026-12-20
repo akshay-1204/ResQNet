@@ -22,6 +22,7 @@ from app.services.knowledge_service import (
     cancel_ingestion, activate_policy_version, archive_policy_document,
     restore_archived_policy_for_review, authorized_document_stats, reembed_document_version,
 )
+from app.services.embedding_catalog import lock_embedding_profile
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 DOCUMENT_MEDIA_TYPES = {
@@ -40,6 +41,7 @@ def get_embedding_provider(db: Session = Depends(get_db), _user: User = Depends(
 @router.put("/embedding-provider")
 def update_embedding_provider(payload: EmbeddingProviderUpdate, db: Session = Depends(get_db),
                               _user: User = Depends(require_roles("ADMIN"))):
+    lock_embedding_profile(db)
     if payload.provider == "GEMINI" and payload.model != "gemini-embedding-001":
         raise HTTPException(status_code=422, detail="Only the configured supported Gemini text embedding model is allowed")
     if payload.provider == "NVIDIA" and not payload.model.startswith("nvidia/"):

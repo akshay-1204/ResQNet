@@ -81,7 +81,7 @@ def upgrade() -> None:
                dv.total_chunks, dv.embedded_chunks, true
           FROM document_versions dv
           JOIN document_chunks c ON c.document_version_id = dv.id
-         WHERE dv.processing_status = 'COMPLETED'
+         WHERE dv.processing_status IN ('COMPLETED', 'ARCHIVED')
            AND dv.total_chunks > 0
            AND dv.total_chunks = dv.embedded_chunks
            AND c.embedding IS NOT NULL

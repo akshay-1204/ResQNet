@@ -22,11 +22,18 @@ def test_document_upload_process_search_and_answer(status_context, monkeypatch, 
             db, **kwargs, storage_root=tmp_path
         ),
     )
-    monkeypatch.setattr(
-        "app.services.knowledge_service.generate_document_embeddings",
-        lambda texts: [vector for _ in texts],
-    )
-    monkeypatch.setattr("app.services.retrieval_service.generate_query_embedding", lambda query: vector)
+    def fake_document_embeddings(texts, *, profile=None, db=None):
+        assert profile.provider == "NVIDIA"
+        assert profile.dimensions == 2048
+        return [vector for _ in texts]
+
+    def fake_query_embedding(query, *, profile=None, db=None):
+        assert profile.provider == "NVIDIA"
+        assert profile.dimensions == 2048
+        return vector
+
+    monkeypatch.setattr("app.services.knowledge_service.generate_document_embeddings", fake_document_embeddings)
+    monkeypatch.setattr("app.services.retrieval_service.generate_query_embedding", fake_query_embedding)
     class FakeChatModel:
         def bind(self, **kwargs):
             assert kwargs == {"temperature": 0.1, "max_tokens": 1024}

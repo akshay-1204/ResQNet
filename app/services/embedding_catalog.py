@@ -1,10 +1,16 @@
 """Transactional persistence helpers for complete versioned embedding spaces."""
 from datetime import datetime, timezone
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 
 from app.models.models import DocumentChunkEmbedding, DocumentEmbeddingSet
 from app.services.embedding_service import EmbeddingProfile
+
+
+def lock_embedding_profile(db) -> None:
+    """Serialize provider selection with policy activation in PostgreSQL."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": 0x52455351454D42})
 
 
 def get_or_create_set(db, version_id: int, profile: EmbeddingProfile, expected_chunks: int) -> DocumentEmbeddingSet:
