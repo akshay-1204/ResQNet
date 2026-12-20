@@ -48,7 +48,7 @@ def test_authenticated_app_renders_role_scoped_sidebar(
         if path == "/volunteers/me":
             return {"verification_status": "PENDING", "availability_status": "UNAVAILABLE"}, None
         if path == "/organizations/me":
-            return {"id": 1, "verification_status": "PENDING"}, None
+            return {"id": 1, "name": "Synthetic navigation organization", "verification_status": "PENDING"}, None
         return None, "Synthetic navigation fixture response unavailable"
 
     monkeypatch.setattr(api_client, "request_api", fake_request)

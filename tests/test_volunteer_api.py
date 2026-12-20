@@ -174,6 +174,12 @@ def test_volunteer_profile_availability_and_verification_api():
                                 },
                             )
                             assert manual_phone.status_code == 200, manual_phone.text
+                            under_review = client.patch(
+                                f"/volunteers/{volunteer_id}/verification",
+                                headers=admin_headers,
+                                json={"verification_status": "UNDER_REVIEW", "remarks": "Synthetic review started"},
+                            )
+                            assert under_review.status_code == 200, under_review.text
                             final_approval = client.patch(
                                 f"/volunteers/{volunteer_id}/verification",
                                 headers=admin_headers,

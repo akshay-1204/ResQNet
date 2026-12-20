@@ -17,6 +17,11 @@ def test_admin_management_workflows(status_context):
                                     "contact_email": f"mvp-{suffix}@example.com", "contact_phone": "9000001234"})
         assert organization.status_code == 201, organization.text
         org_id = organization.json()["id"]
+        review = client.patch(
+            f"/organizations/{org_id}/verification",
+            json={"verification_status": "UNDER_REVIEW", "remarks": "Synthetic review started"},
+        )
+        assert review.status_code == 200, review.text
         approval = client.patch(
             f"/organizations/{org_id}/verification",
             json={"verification_status": "VERIFIED", "remarks": "Synthetic pending organization test"},

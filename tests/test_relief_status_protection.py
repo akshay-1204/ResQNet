@@ -267,6 +267,8 @@ def _prepare_approved_allocation(
             manager_id=coordinator.id,
             total_capacity=max(20, request.people_count),
             current_occupancy=0,
+            latitude=request.latitude,
+            longitude=request.longitude,
             status="ACTIVE",
             operational_status="OPERATIONAL",
             operationally_suitable=True,
@@ -406,7 +408,9 @@ def test_duplicate_allocation_rejected(status_context):
 
         second = client.post("/allocations/", json=payload)
 
-    assert second.status_code == 409, second.text
+    # Repeating the same approved allocation request is idempotent.
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == first.json()["id"]
 
     db.expire_all()
 
@@ -554,8 +558,12 @@ def test_complete_human_approval_to_allocation_workflow(
         status="ACTIVE",
         operational_status="OPERATIONAL",
         operationally_suitable=True,
+        latitude=17.385,
+        longitude=78.4867,
     )
     db.add(shelter)
+    db.flush()
+    db.get(ReliefRequest, request_id).assistance_type = ["SHELTER"]
     db.flush()
     from app.schemas.intake import IntakeResult
     monkeypatch.setattr(
@@ -563,7 +571,7 @@ def test_complete_human_approval_to_allocation_workflow(
         lambda *args, **kwargs: IntakeResult(
             location="Synthetic test location",
             people_count=5,
-            assistance_required=["FOOD"],
+            assistance_required=["SHELTER"],
             priority="MEDIUM",
         ),
     )
@@ -620,7 +628,7 @@ def test_complete_human_approval_to_allocation_workflow(
 
         assert (
             db.get(ReliefRequest, request_id).status
-            == "APPROVED"
+            == "ALLOCATED"
         )
 
         # Step 4: Reject a second decision.
@@ -642,7 +650,7 @@ def test_complete_human_approval_to_allocation_workflow(
             },
         )
 
-        assert allocated.status_code == 201, allocated.text
+        assert allocated.status_code == 200, allocated.text
 
         data = allocated.json()
 
@@ -793,33 +801,25 @@ def test_allocation_valid_lifecycle_and_terminal_state(
         allocation_id = created.json()["id"]
         assert created.json()["status"] == "APPROVED"
 
-        # Valid: APPROVED -> IN_PROGRESS
+        # Dispatch is a separate authorized action. A generic status update
+        # cannot start operational work directly from APPROVED.
         started = client.patch(
             f"/allocations/{allocation_id}/status",
             json={"status": "IN_PROGRESS"},
         )
 
-        assert started.status_code == 200, started.text
-        assert started.json()["status"] == "IN_PROGRESS"
+        assert started.status_code == 409, started.text
+        assert db.get(Allocation, allocation_id).status == "APPROVED"
 
-        # Valid: IN_PROGRESS -> COMPLETED
-        completed = client.patch(
+        # Terminal states cannot be reached through an un-dispatched path.
+        reopened = client.patch(
             f"/allocations/{allocation_id}/status",
             json={"status": "COMPLETED"},
         )
 
-        assert completed.status_code == 200, completed.text
-        assert completed.json()["status"] == "COMPLETED"
-
-        # Invalid: COMPLETED -> IN_PROGRESS
-        reopened = client.patch(
-            f"/allocations/{allocation_id}/status",
-            json={"status": "IN_PROGRESS"},
-        )
-
         assert reopened.status_code == 409, reopened.text
 
-        # Invalid: COMPLETED -> CANCELLED
+        # Cancellation remains unavailable from the still-approved state.
         cancelled = client.patch(
             f"/allocations/{allocation_id}/status",
             json={"status": "CANCELLED"},
@@ -831,7 +831,7 @@ def test_allocation_valid_lifecycle_and_terminal_state(
 
     saved = db.get(Allocation, allocation_id)
 
-    assert saved.status == "COMPLETED"
+    assert saved.status == "APPROVED"
 
 
 def test_shelter_rejects_group_exceeding_capacity(
@@ -842,6 +842,8 @@ def test_shelter_rejects_group_exceeding_capacity(
     db = status_context["db"]
     coordinator = status_context["coordinator"]
     request_id = status_context["request_id"]
+    db.get(ReliefRequest, request_id).assistance_type = ["SHELTER"]
+    db.flush()
 
     shelter = Shelter(
         name="Capacity Security Test Shelter",
@@ -851,6 +853,10 @@ def test_shelter_rejects_group_exceeding_capacity(
         current_occupancy=10,
         facilities=["FOOD", "WATER"],
         status="ACTIVE",
+        operational_status="OPERATIONAL",
+        operationally_suitable=True,
+        latitude=17.385,
+        longitude=78.4867,
     )
 
     db.add(shelter)
@@ -894,6 +900,8 @@ def test_successful_allocation_reserves_shelter_capacity(
     db = status_context["db"]
     coordinator = status_context["coordinator"]
     request_id = status_context["request_id"]
+    db.get(ReliefRequest, request_id).assistance_type = ["SHELTER"]
+    db.flush()
 
     shelter = Shelter(
         name="Reservation Test Shelter",
@@ -903,6 +911,10 @@ def test_successful_allocation_reserves_shelter_capacity(
         current_occupancy=10,
         facilities=["FOOD", "WATER"],
         status="ACTIVE",
+        operational_status="OPERATIONAL",
+        operationally_suitable=True,
+        latitude=17.385,
+        longitude=78.4867,
     )
 
     db.add(shelter)
@@ -945,6 +957,8 @@ def test_cancelling_allocation_releases_shelter_capacity(
     db = status_context["db"]
     coordinator = status_context["coordinator"]
     request_id = status_context["request_id"]
+    db.get(ReliefRequest, request_id).assistance_type = ["SHELTER"]
+    db.flush()
 
     shelter = Shelter(
         name="Cancellation Test Shelter",
@@ -952,6 +966,8 @@ def test_cancelling_allocation_releases_shelter_capacity(
         manager_id=coordinator.id,
         total_capacity=20,
         current_occupancy=10,
+        latitude=17.385,
+        longitude=78.4867,
         facilities=["FOOD", "WATER"],
         status="ACTIVE",
     )
@@ -1030,16 +1046,35 @@ def test_duplicate_pending_allocation_approval_rejected(status_context, monkeypa
     request_id = status_context["request_id"]
     from app.schemas.intake import IntakeResult
     from conftest import make_supervisor_result
+    shelter = Shelter(
+        name=f"Pending proposal shelter {uuid4().hex[:8]}",
+        address="Synthetic test address",
+        manager_id=status_context["coordinator"].id,
+        total_capacity=20,
+        current_occupancy=0,
+        latitude=17.385,
+        longitude=78.4867,
+        status="ACTIVE",
+        operational_status="OPERATIONAL",
+        operationally_suitable=True,
+    )
+    db.add(shelter)
+    db.flush()
+    db.get(ReliefRequest, request_id).assistance_type = ["SHELTER"]
+    db.flush()
     monkeypatch.setattr(
         "app.api.routes.supervisor.analyze_emergency_request",
         lambda *args, **kwargs: IntakeResult(
             location="Synthetic test location", people_count=5,
-            assistance_required=["FOOD"], priority="MEDIUM",
+            assistance_required=["SHELTER"], priority="MEDIUM",
         ),
     )
     monkeypatch.setattr(
         "app.api.routes.supervisor.analyze_supervisor_request",
-        lambda **kwargs: make_supervisor_result(request_id, people_count=5),
+        lambda **kwargs: make_supervisor_result(
+            request_id, people_count=5,
+            shelter_id=shelter.id,
+        ),
     )
 
     with TestClient(app) as client:
@@ -1147,7 +1182,7 @@ def test_inventory_reservation_and_cancellation(status_context):
         offer_type="INVENTORY",
         quantity=15,
         unit="kits",
-        operational_area=[{"state": "Test State", "district": "Test District", "city": "Test City"}],
+        operational_area={"state": "Test State", "district": "Test District", "city": "Test City"},
         status="OFFERED",
     ))
     db.flush()

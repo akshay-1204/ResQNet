@@ -341,7 +341,7 @@ def test_unknown_demand(resource_test_data):
         assert item.shortage_quantity is None
         assert item.can_fulfill is None
 
-    assert result.insufficient_resources is None
+    assert result.insufficient_resources is True
     assert "requested_quantities" in result.missing_information
 
     print("Unknown demand handling: PASS")

@@ -88,7 +88,7 @@ def supervisor_context():
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
                     expected_end_at=datetime.now(timezone.utc) + timedelta(days=1),
-                    supported_relief_categories=["SUPERVISOR_INTEGRATION_TEST_ONLY"],
+                    supported_relief_categories=["SUPERVISOR_INTEGRATION_TEST_ONLY", "SHELTER"],
                     latitude=17.385,
                     longitude=78.4867,
                     red_radius_km=5,
@@ -132,9 +132,7 @@ def supervisor_context():
                     location_captured_at=datetime.now(timezone.utc),
                     location_zone="RED",
                     location_uncertain=False,
-                    assistance_type=[
-                        "SUPERVISOR_INTEGRATION_TEST_ONLY"
-                    ],
+                    assistance_type=["SHELTER"],
                 )
                 db.add(request)
                 db.flush()

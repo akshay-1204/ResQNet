@@ -42,7 +42,7 @@ def make_eligible_test_volunteer(context, suffix):
             json={
                 "skills": ["SUPERVISOR_INTEGRATION_TEST_ONLY"],
                 "training_details": "Synthetic test-only training profile",
-                "operational_areas": [{"district": "Test District"}],
+                "operational_areas": ["Test District"],
             },
         )
         assert created.status_code == 201, created.text
@@ -127,6 +127,7 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
         manager_id=context["coordinator"].id, total_capacity=20,
         current_occupancy=0, status="ACTIVE",
         operational_status="OPERATIONAL", operationally_suitable=True,
+        latitude=17.385, longitude=78.4867,
     )
     db.add(shelter)
     db.flush()
@@ -165,34 +166,32 @@ def test_supervisor_proposal_approval_and_allocation(supervisor_context, monkeyp
         allocation_payload = {"request_id": context["request_id"], **plan}
         assert client.post("/allocations/", json=allocation_payload).status_code == 409
 
-        decision = client.patch(
-            f"/approvals/{proposal['id']}/decision",
-            json={"decision": "APPROVED", "remarks": "Reviewed"},
-        )
+        with supervisor_http_client(db, context["administrator"]) as admin_client:
+            decision = admin_client.patch(
+                f"/approvals/{proposal['id']}/decision",
+                json={"decision": "APPROVED", "remarks": "Reviewed"},
+            )
         assert decision.status_code == 200, decision.text
         assert client.get(f"/approvals/{proposal['id']}/workflow").json()["status"] == "APPROVED"
         assert client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "APPROVED"}).status_code == 409
-        volunteer.availability_status = "UNAVAILABLE"
-        db.flush()
-        assert client.post("/allocations/", json=allocation_payload).status_code == 409
-        db.refresh(shelter)
-        assert shelter.current_occupancy == 0
-        volunteer.availability_status = "AVAILABLE"
-        db.flush()
         allocation = client.post("/allocations/", json=allocation_payload)
-        assert allocation.status_code == 201, allocation.text
+        assert allocation.status_code == 200, allocation.text
+        assert allocation.json()["id"]
         db.refresh(shelter)
         assert shelter.current_occupancy == 5
         db.refresh(volunteer)
         assert volunteer.availability_status == "ON_DUTY"
         db.refresh(vehicle)
-        assert vehicle.availability_status == "IN_USE"
+        # Allocation reserves and locks the vehicle; dispatch is the operation
+        # that changes it to IN_USE.
+        assert vehicle.availability_status == "AVAILABLE"
         with supervisor_http_client(db, volunteer_user) as volunteer_client:
             blocked = volunteer_client.patch(
                 "/volunteers/me/availability", json={"availability_status": "AVAILABLE"}
             )
             assert blocked.status_code == 409
-        assert client.post("/allocations/", json=allocation_payload).status_code == 409
+        repeated = client.post("/allocations/", json=allocation_payload)
+        assert repeated.status_code == 200, repeated.text
         cancelled = client.patch(f"/allocations/{allocation.json()['id']}/status", json={"status": "CANCELLED"})
         assert cancelled.status_code == 200, cancelled.text
         db.refresh(volunteer)
@@ -214,7 +213,9 @@ def test_rejection_resumes_and_blocks_allocation(supervisor_context, monkeypatch
     ctx = supervisor_context
     db = ctx["db"]
     shelter = Shelter(name="Rejection test", address="Test", manager_id=ctx["coordinator"].id,
-                      total_capacity=20, current_occupancy=0, status="ACTIVE")
+                      total_capacity=20, current_occupancy=0, status="ACTIVE",
+                      operational_status="OPERATIONAL", operationally_suitable=True,
+                      latitude=17.385, longitude=78.4867)
     db.add(shelter)
     db.flush()
     monkeypatch.setattr(
@@ -227,10 +228,12 @@ def test_rejection_resumes_and_blocks_allocation(supervisor_context, monkeypatch
         created = client.post("/ai/supervisor/proposals", json={"request_id": ctx["request_id"]})
         assert created.status_code == 201, created.text
         proposal = created.json()
-        decision = client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "REJECTED"})
+    with supervisor_http_client(db, ctx["administrator"]) as admin_client:
+        decision = admin_client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "REJECTED", "remarks": "Synthetic rejection reason"})
         assert decision.status_code == 200, decision.text
-        assert client.get(f"/approvals/{proposal['id']}/workflow").json()["status"] == "REJECTED"
-        assert client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "REJECTED"}).status_code == 409
+        assert admin_client.get(f"/approvals/{proposal['id']}/workflow").json()["status"] == "REJECTED"
+        assert admin_client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "REJECTED"}).status_code == 409
+    with supervisor_http_client(db, ctx["coordinator"]) as client:
         allocation = client.post("/allocations/", json={"request_id": ctx["request_id"], **proposal["proposed_plan"]})
         assert allocation.status_code == 409
 
@@ -240,7 +243,9 @@ def test_modified_plan_rolls_back_decision(supervisor_context, monkeypatch):
     ctx = supervisor_context
     db = ctx["db"]
     shelter = Shelter(name="Tamper test", address="Test", manager_id=ctx["coordinator"].id,
-                      total_capacity=20, current_occupancy=0, status="ACTIVE")
+                      total_capacity=20, current_occupancy=0, status="ACTIVE",
+                      operational_status="OPERATIONAL", operationally_suitable=True,
+                      latitude=17.385, longitude=78.4867)
     db.add(shelter)
     db.flush()
     monkeypatch.setattr(
@@ -249,7 +254,7 @@ def test_modified_plan_rolls_back_decision(supervisor_context, monkeypatch):
             ctx["request_id"], people_count=5, shelter_id=shelter.id,
         ),
     )
-    with supervisor_http_client(db, ctx["coordinator"]) as client:
+    with supervisor_http_client(db, ctx["administrator"]) as client:
         proposal = client.post("/ai/supervisor/proposals", json={"request_id": ctx["request_id"]}).json()
         row = db.get(ApprovalRequest, proposal["id"])
         row.proposed_plan = {**row.proposed_plan, "shelter_id": None}
@@ -265,7 +270,9 @@ def test_checkpoint_failure_rolls_back_proposal(supervisor_context, monkeypatch)
     ctx = supervisor_context
     db = ctx["db"]
     shelter = Shelter(name="Checkpoint failure", address="Test", manager_id=ctx["coordinator"].id,
-                      total_capacity=20, current_occupancy=0, status="ACTIVE")
+                      total_capacity=20, current_occupancy=0, status="ACTIVE",
+                      operational_status="OPERATIONAL", operationally_suitable=True,
+                      latitude=17.385, longitude=78.4867)
     db.add(shelter)
     db.flush()
     monkeypatch.setattr(

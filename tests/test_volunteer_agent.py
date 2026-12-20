@@ -312,7 +312,7 @@ def test_no_matching_volunteers(volunteer_test_data):
 
     assert result.recommended_volunteers == []
     assert result.no_suitable_volunteers is True
-    assert "matching_volunteers" in result.missing_information
+    assert "eligible_disaster_available_volunteer" in result.missing_information
 
     print("No matching volunteers: PASS")
 

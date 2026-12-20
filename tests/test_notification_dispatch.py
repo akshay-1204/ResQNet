@@ -14,6 +14,8 @@ def test_failed_email_can_be_retried_without_resending_success(status_context, m
     monkeypatch.setenv("RESQNET_EMAIL_TRANSPORT", "SMTP")
     db = status_context["db"]
     coordinator = status_context["coordinator"]
+    coordinator.role = "RELIEF_COORDINATOR"
+    db.flush()
     notification = Notification(
         user_id=status_context["citizen"].id, request_id=status_context["request_id"],
         event_key=f"dispatch-test-{uuid4().hex}", notification_type="REQUEST_RECEIVED",

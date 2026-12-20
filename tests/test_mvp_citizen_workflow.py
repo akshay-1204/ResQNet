@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.core.dependencies import get_current_user
 from app.main import app
 from app.models.models import ReliefRequest, Shelter
-from conftest import make_supervisor_result, make_test_user, session_bearer_headers
+from conftest import make_supervisor_result, session_bearer_headers
 from test_relief_status_protection import status_context
 
 
@@ -63,7 +63,7 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
             assert request.status_code == 201, request.text
             request_id = request.json()["id"]
             assert client.post("/ai/supervisor/proposals", headers=citizen_headers, json={"request_id": request_id}).status_code == 403
-            admin = make_test_user(db, "ADMIN")
+            admin = ctx["coordinator"]
             staff_headers = session_bearer_headers(db, admin)
             proposal_response = client.post("/ai/supervisor/proposals", headers=staff_headers, json={"request_id": request_id})
             assert proposal_response.status_code == 201, proposal_response.text
@@ -76,16 +76,16 @@ def test_citizen_to_supervisor_approval_and_tracking(status_context, monkeypatch
             chosen_shelter = db.get(Shelter, plan["shelter_id"]) if plan["shelter_id"] else None
             original_occupancy = chosen_shelter.current_occupancy if chosen_shelter else None
             allocated = client.post("/allocations/", headers=staff_headers, json={"request_id": request_id, **plan})
-            assert allocated.status_code == 201, allocated.text
+            assert allocated.status_code == 200, allocated.text
             if chosen_shelter:
                 db.refresh(chosen_shelter)
                 assert chosen_shelter.current_occupancy == original_occupancy + 3
             allocation_id = allocated.json()["id"]
-            assert client.patch(f"/allocations/{allocation_id}/status", headers=staff_headers, json={"status": "IN_PROGRESS"}).status_code == 200
-            assert client.patch(f"/allocations/{allocation_id}/status", headers=staff_headers, json={"status": "COMPLETED"}).status_code == 200
+            dispatched = client.post(f"/allocations/{allocation_id}/dispatch", headers=staff_headers)
+            assert dispatched.status_code == 200, dispatched.text
             tracking = client.get("/relief-requests/my-requests", headers=citizen_headers)
             assert tracking.status_code == 200
-            assert next(item for item in tracking.json() if item["id"] == request_id)["status"] == "COMPLETED"
+            assert next(item for item in tracking.json() if item["id"] == request_id)["status"] == "DISPATCHED"
     finally:
         if original_override is not None:
             app.dependency_overrides[get_current_user] = original_override

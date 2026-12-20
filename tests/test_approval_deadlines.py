@@ -1,15 +1,25 @@
 from datetime import datetime, timedelta, timezone
 from app.models.models import AgentRun, Notification, Shelter
-from conftest import make_supervisor_result, make_test_user
+from conftest import make_supervisor_result
 from test_supervisor_integration import supervisor_context, supervisor_http_client
 
 
 def controlled_proposal(ctx, monkeypatch):
     db = ctx["db"]
     shelter = Shelter(name="Deadline test", address="Test", manager_id=ctx["coordinator"].id,
-                      total_capacity=20, current_occupancy=0, status="ACTIVE")
+                      total_capacity=20, current_occupancy=0, status="ACTIVE",
+                      operational_status="OPERATIONAL", operationally_suitable=True,
+                      latitude=17.385, longitude=78.4867)
     db.add(shelter)
     db.flush()
+    from app.schemas.intake import IntakeResult
+    monkeypatch.setattr(
+        "app.api.routes.supervisor.analyze_emergency_request",
+        lambda *args, **kwargs: IntakeResult(
+            location="Synthetic test location", people_count=5,
+            assistance_required=["SHELTER"], priority="MEDIUM",
+        ),
+    )
     monkeypatch.setattr(
         "app.api.routes.supervisor.analyze_supervisor_request",
         lambda **kwargs: make_supervisor_result(
@@ -22,7 +32,7 @@ def test_assigned_reviewer_enforced(supervisor_context, monkeypatch):
     ctx = supervisor_context
     db = ctx["db"]
     controlled_proposal(ctx, monkeypatch)
-    reviewer = make_test_user(db, "ADMIN", name="Assigned synthetic reviewer")
+    reviewer = ctx["administrator"]
     with supervisor_http_client(db, ctx["coordinator"]) as client:
         created = client.post("/ai/supervisor/proposals", json={"request_id": ctx["request_id"], "reviewer_id": reviewer.id})
         assert created.status_code == 201, created.text

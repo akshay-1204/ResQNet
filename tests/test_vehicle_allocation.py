@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -27,7 +29,7 @@ def test_vehicle_availability_is_revalidated_after_linked_approval(status_contex
         allocation = client.post("/allocations/", json=payload)
         assert allocation.status_code == 201, allocation.text
         db.refresh(vehicle)
-        assert vehicle.availability_status == "IN_USE"
+        assert vehicle.availability_status == "AVAILABLE"
         assert client.patch(f"/vehicles/{vehicle.id}/availability", json={"availability_status": "AVAILABLE"}).status_code == 409
         assert client.put(f"/vehicles/{vehicle.id}", json={"availability_status": "AVAILABLE"}).status_code == 409
         cancel = client.patch(f"/allocations/{allocation.json()['id']}/status", json={"status": "CANCELLED"})

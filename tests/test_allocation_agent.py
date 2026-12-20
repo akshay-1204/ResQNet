@@ -239,12 +239,22 @@ def test_insufficient_inventory_rejected(mocked_agents):
 def test_unmatched_inventory_rejected(mocked_agents):
     db = make_test_db()
 
-    with pytest.raises(ValueError, match="not a verified resource match"):
-        analyze_allocation_request(
-            db=db,
-            request_id=1,
-            requested_quantities={999: 10},
-        )
+    result = analyze_allocation_request(
+        db=db,
+        request_id=1,
+        requested_quantities={999: 10},
+    )
+
+    assert result.resources == []
+    assert result.unfulfilled_requirements == [{
+        "inventory_id": 999,
+        "requested_quantity": 10,
+        "proposed_quantity": 0,
+        "shortage_quantity": 10,
+        "reason": "No currently eligible disaster-specific offer references this inventory.",
+    }]
+    assert result.allocation_created is False
+    assert result.inventory_reserved is False
 
     db.commit.assert_not_called()
 
@@ -255,11 +265,16 @@ def test_insufficient_shelter_capacity(mocked_agents):
         shelter_occupancy=9,
         assistance_type=["SHELTER"],
     )
-
-    result = analyze_allocation_request(
-        db=db,
-        request_id=1,
-    )
+    shelter, resource, volunteer = mock_agent_results()
+    shelter.recommended_shelters[0].total_capacity = 10
+    shelter.recommended_shelters[0].available_capacity = 1
+    shelter.recommended_shelters[0].can_accommodate = False
+    with (
+        patch("app.ai.agents.allocation_agent.analyze_shelter_request", return_value=shelter),
+        patch("app.ai.agents.allocation_agent.analyze_resource_request", return_value=resource),
+        patch("app.ai.agents.allocation_agent.analyze_volunteer_request", return_value=volunteer),
+    ):
+        result = analyze_allocation_request(db=db, request_id=1)
 
     assert result.shelter is None
 

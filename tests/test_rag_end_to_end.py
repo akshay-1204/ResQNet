@@ -11,6 +11,7 @@ from test_relief_status_protection import status_context
 def test_document_upload_process_search_and_answer(status_context, monkeypatch, tmp_path):
     """Exercise real endpoints and pgvector with controlled provider responses."""
     db = status_context["db"]
+    monkeypatch.setenv("RESQNET_DOCUMENT_STORAGE_DIRECTORY", str(tmp_path))
     vector = [1.0] + [0.0] * 2047
     from app.services.knowledge_service import create_policy_document
 
