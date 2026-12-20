@@ -36,13 +36,20 @@ def chunk_document_pages(
         text = page["text"]
 
         page_chunks = splitter.split_text(text)
+        heading = page.get("section_heading")
+        if not heading and page_number is not None:
+            first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+            if first_line and len(first_line) <= 120 and not first_line.endswith((".", "!", "?")):
+                heading = first_line
 
         for chunk_text in page_chunks:
 
             chunks.append({
                 "chunk_index": chunk_index,
                 "page_number": page_number,
-                "chunk_content": chunk_text
+                "chunk_content": chunk_text,
+                "section_heading": heading,
+                "source_locator": page.get("source_locator") or (f"page:{page_number}" if page_number is not None else None),
             })
 
             chunk_index += 1

@@ -12,6 +12,9 @@ class ShelterCreate(BaseModel):
     total_capacity: int = Field(gt=0)
     current_occupancy: int = Field(default=0, ge=0)
     facilities: Any | None = None
+    operational_status: str = Field(default="PENDING_REVIEW", pattern="^(OPERATIONAL|MAINTENANCE|CLOSED|PENDING_REVIEW)$")
+    accessibility: dict[str, Any] = Field(default_factory=dict)
+    organization_id: int | None = None
 
     latitude: float | None = Field(
         default=None, ge=-90, le=90
@@ -50,6 +53,10 @@ class ShelterUpdate(BaseModel):
     )
 
     facilities: Any | None = None
+    operational_status: str | None = Field(default=None, pattern="^(OPERATIONAL|MAINTENANCE|CLOSED|PENDING_REVIEW)$")
+    operationally_suitable: bool | None = None
+    accessibility: dict[str, Any] | None = None
+    organization_id: int | None = None
 
     status: str | None = Field(
         default=None,
@@ -72,6 +79,11 @@ class ShelterResponse(BaseModel):
 
     total_capacity: int
     current_occupancy: int
+    reserved_occupancy: int = 0
+    operational_status: str = "PENDING_REVIEW"
+    operationally_suitable: bool = False
+    accessibility: dict[str, Any] = Field(default_factory=dict)
+    organization_id: int | None = None
 
     facilities: Any | None = None
     status: str

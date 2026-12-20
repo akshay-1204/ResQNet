@@ -14,7 +14,8 @@ if not DATABASE_URL:
     raise ValueError("DATABASE_URL is missing from .env")
 
 # Create database engine
-engine = create_engine(DATABASE_URL)
+# Keep SQL bind values out of SQLAlchemy exception messages and logs.
+engine = create_engine(DATABASE_URL, hide_parameters=True)
 
 # Create database sessions
 SessionLocal = sessionmaker(

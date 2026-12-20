@@ -36,6 +36,7 @@ class SupervisorCheckpointState(TypedDict, total=False):
     policy_question: str | None
 
     approval_request_id: int | None
+    allocation_id: int | None
     approval_decision: ApprovalDecision
 
     workflow_status: Literal[

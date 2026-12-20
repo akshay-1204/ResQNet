@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 440" role="img" aria-labelledby="title desc">
+<title id="title">ResQNet disaster response illustration</title><desc id="desc">Original vector illustration showing connected relief teams, a shelter and a rescue marker.</desc>
+<rect width="720" height="440" rx="36" fill="#e8f3ef"/><circle cx="580" cy="102" r="58" fill="#fff0df"/><path d="M0 313c105-57 177-53 274-17 106 40 159 26 250-17 82-38 127-34 196-3v164H0z" fill="#cbe4db"/><path d="M0 355c113-43 215-33 314 4 104 39 251 5 406-32v113H0z" fill="#a8d0c2"/>
+<path d="M104 224 215 136l111 88v118H104z" fill="#fff" stroke="#147d79" stroke-width="8" stroke-linejoin="round"/><path d="M190 342v-76h51v76M215 156v45M192 179h46" fill="none" stroke="#147d79" stroke-width="9" stroke-linecap="round"/>
+<circle cx="427" cy="206" r="41" fill="#2563eb"/><path d="M427 180c-15 0-25 11-25 25 0 18 25 37 25 37s25-19 25-37c0-14-10-25-25-25z" fill="#fff"/><circle cx="427" cy="205" r="7" fill="#dc2626"/>
+<path d="M352 280c0-26 16-44 37-44s37 18 37 44v55h-74z" fill="#059669"/><circle cx="389" cy="220" r="19" fill="#d28b62"/><path d="m361 263 28 18 28-18" fill="none" stroke="#d1fae5" stroke-width="7"/><path d="M505 276c0-23 14-39 33-39s33 16 33 39v54h-66z" fill="#9333ea"/><circle cx="538" cy="221" r="18" fill="#d28b62"/><path d="M512 267h52" stroke="#f3e8ff" stroke-width="7"/>
+<path d="M331 151c40-27 81-31 123-13" fill="none" stroke="#147d79" stroke-width="6" stroke-dasharray="2 14" stroke-linecap="round"/><circle cx="331" cy="151" r="8" fill="#147d79"/><circle cx="454" cy="138" r="8" fill="#147d79"/>
+</svg>

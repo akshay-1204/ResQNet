@@ -1,24 +1,23 @@
 from pathlib import Path
 
 import streamlit as st
+from components.presentation import render_record_details, render_record_table
 
 from components.top_navigation import render_top_navigation
 from services.api_client import get_collection, request_api
+from components.page_access import require_page_user
 
 
 st.set_page_config(page_title="Human Approvals | ResQNet", page_icon="✅", layout="wide")
 css = Path(__file__).resolve().parents[1] / "styles" / "dashboard.css"
 if css.exists():
     st.markdown(f"<style>{css.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+user = require_page_user({"RELIEF_COORDINATOR", "ADMIN"}, portal_hint="Administrator")
+role = str(user.get("role", "")).upper()
 render_top_navigation()
 
-role = str((st.session_state.get("user") or {}).get("role", "")).upper()
-if not st.session_state.get("token") or role not in {"RELIEF_COORDINATOR", "ADMIN"}:
-    st.error("Authorized relief staff login required.")
-    st.stop()
-
 st.title("Human Approval Center")
-st.caption("AI recommendations are advisory. A human decision is required before an allocation can be created.")
+st.caption("AI recommendations are advisory. An approved managed proposal resumes its persistent workflow and transactionally creates the validated allocation and applicable reservations and assignments. Dispatch remains a separate Administrator action.")
 pending, pending_error = get_collection("/approvals/pending")
 all_approvals, all_error = get_collection("/approvals/")
 total = None if all_approvals is None else len(all_approvals)
@@ -67,14 +66,30 @@ with pending_tab:
                             _, restore_error = request_api("POST", f"/approvals/{approval['id']}/workflow/start")
                             if restore_error: st.error(restore_error)
                             else: st.rerun()
-                st.json(approval["proposed_plan"])
+                render_record_details(approval["proposed_plan"], title="Proposed plan")
+                snapshot = approval.get("proposed_plan", {}).get("review_snapshot", {})
+                location_snapshot = snapshot.get("location", {}) if isinstance(snapshot, dict) else {}
+                uncertain_location = bool(location_snapshot.get("location_uncertain")) if isinstance(location_snapshot, dict) else False
+                uncertainty_acknowledged = False
+                if uncertain_location:
+                    st.warning("The proposal uses a location classification marked uncertain. Review the stored accuracy and zone context and the current eligibility checks before deciding. Uncertainty alone does not automatically reject an otherwise eligible request.")
                 with st.form(f"decision_{approval['id']}"):
-                    decision_label = st.radio("Human decision", ["Approve", "Reject"], horizontal=True)
+                    if uncertain_location:
+                        uncertainty_acknowledged = st.checkbox(
+                            "I reviewed the incident location uncertainty and current classification",
+                            key=f"location_uncertainty_ack_{approval['id']}",
+                        )
+                    decision_label = st.radio("Human decision", ["Approve", "Reject", "Request revision"], horizontal=True)
                     remarks = st.text_area("Decision reason", key=f"remarks_{approval['id']}", max_chars=2000)
-                    submitted = st.form_submit_button("Record decision", use_container_width=True, disabled=bool(workflow_error) or (isinstance(workflow, dict) and workflow.get("status") not in {"AWAITING_APPROVAL", "NOT_MANAGED"}))
+                    workflow_unavailable = bool(workflow_error) or (isinstance(workflow, dict) and workflow.get("status") not in {"AWAITING_APPROVAL", "NOT_MANAGED"})
+                    missing_location_ack = uncertain_location and decision_label == "Approve" and not uncertainty_acknowledged
+                    submitted = st.form_submit_button("Record human decision", width="stretch", type="primary", disabled=workflow_unavailable or missing_location_ack)
                 if submitted:
-                    decision = "APPROVED" if decision_label == "Approve" else "REJECTED"
-                    _, error = request_api("PATCH", f"/approvals/{approval['id']}/decision", payload={"decision": decision, "remarks": remarks.strip() or None})
+                    decision = {"Approve": "APPROVED", "Reject": "REJECTED", "Request revision": "REQUEST_REVISION"}[decision_label]
+                    if decision in {"REJECTED", "REQUEST_REVISION"} and not remarks.strip():
+                        st.error("A written reason is required for rejection or revision.")
+                        continue
+                    _, error = request_api("PATCH", f"/approvals/{approval['id']}/decision", payload={"decision": decision, "remarks": remarks.strip() or None, "location_uncertainty_acknowledged": bool(uncertainty_acknowledged)})
                     if error:
                         st.error(error)
                     else:
@@ -86,7 +101,7 @@ with history_tab:
     elif not all_approvals:
         st.info("No approval requests have been created.")
     else:
-        st.dataframe(all_approvals, hide_index=True, use_container_width=True)
+        render_record_table(all_approvals)
         selected_id = st.selectbox("Inspect workflow state", [item["id"] for item in all_approvals])
         workflow, workflow_error = request_api("GET", f"/approvals/{selected_id}/workflow")
         if workflow_error:
@@ -96,7 +111,7 @@ with history_tab:
 with safeguards_tab:
     st.success("Only coordinators and administrators can decide an approval request.")
     st.info("The backend rejects duplicate decisions and only moves a relief request to APPROVED for a valid allocation approval.")
-    st.warning("Recording approval does not itself reserve inventory or create an allocation. That is a separate validated step.")
+    st.info("For managed Supervisor proposals, approval resumes the persistent workflow. It revalidates the approved plan and commits its allocation, reservations and assignment records transactionally. Dispatch is not part of approval and requires a separate Administrator action.")
 with email_tab:
     email_notice = st.session_state.pop("email_dispatch_notice", None)
     if email_notice:

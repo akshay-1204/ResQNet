@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -47,11 +48,13 @@ def dispatch_notification_email(
         notification_title=notification.title, notification_message=notification.message,
         request_id=request.id, request_status=request.status,
     )
-    notification.email_status = "SENT" if sent else "FAILED"
-    notification.sent_at = datetime.now(timezone.utc) if sent else None
+    captured = sent and os.getenv("RESQNET_EMAIL_TRANSPORT", "SMTP").strip().upper() == "CAPTURE"
+    notification.email_status = "CAPTURED" if captured else "SENT" if sent else "FAILED"
+    notification.sent_at = datetime.now(timezone.utc) if sent and not captured else None
     try:
         record_audit_log(
-            db, current_user.id, "EMAIL_SUBMITTED" if sent else "EMAIL_FAILED",
+            db, current_user.id,
+            "EMAIL_CAPTURED" if captured else "EMAIL_SUBMITTED" if sent else "EMAIL_FAILED",
             "Notification", notification.id,
         )
         db.commit()

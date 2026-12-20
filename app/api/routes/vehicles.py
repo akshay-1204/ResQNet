@@ -4,13 +4,18 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.database.db import get_db
-from app.models.models import Allocation, Vehicle, Volunteer, User
+from app.models.models import Allocation, Vehicle, Volunteer, User, OrganizationApplicant, Organization
 from app.schemas.vehicle import (
     VehicleCreate,
     VehicleUpdate,
     VehicleResponse
 )
 from app.core.dependencies import require_roles
+from app.services.relief_operations import (
+    organization_for_user,
+    organization_operational_eligibility_blockers,
+    volunteer_operational_eligibility_blockers,
+)
 
 router = APIRouter(
     prefix="/vehicles",
@@ -36,7 +41,7 @@ def create_vehicle(
     payload: VehicleCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "VOLUNTEER")
+        require_roles("ADMIN", "VOLUNTEER", "ORGANIZATION")
     )
 ):
     vehicle_data = payload.model_dump()
@@ -53,14 +58,34 @@ def create_vehicle(
                 detail="Volunteer profile not found"
             )
 
-        if volunteer.verification_status != "VERIFIED":
-            raise HTTPException(status_code=403, detail="Volunteer verification is required")
+        blockers = volunteer_operational_eligibility_blockers(db, volunteer)
+        if blockers:
+            raise HTTPException(status_code=409, detail={
+                "code": "VOLUNTEER_OPERATIONAL_ELIGIBILITY_INCOMPLETE", "missing": blockers,
+            })
 
         # Do not trust association IDs supplied by the client.
         vehicle_data["volunteer_id"] = volunteer.id
-        vehicle_data["organization_id"] = volunteer.organization_id
+        vehicle_data["organization_id"] = None
+    elif current_user.role.upper() == "ORGANIZATION":
+        organization = organization_for_user(db, current_user.id, verified=False)
+        if not organization:
+            raise HTTPException(status_code=404, detail="Organization application not found")
+        blockers = organization_operational_eligibility_blockers(db, organization)
+        if blockers:
+            raise HTTPException(status_code=409, detail={
+                "code": "ORGANIZATION_OPERATIONAL_ELIGIBILITY_INCOMPLETE", "missing": blockers,
+            })
+        vehicle_data["organization_id"] = organization.id
+        vehicle_data["volunteer_id"] = None
+    elif bool(vehicle_data.get("organization_id")) == bool(vehicle_data.get("volunteer_id")):
+        raise HTTPException(status_code=422, detail="Exactly one vehicle owner must be selected")
 
     vehicle = Vehicle(**vehicle_data)
+    if current_user.role.upper() != "ADMIN":
+        vehicle.availability_status = "UNAVAILABLE"
+        vehicle.operational_status = "PENDING_VERIFICATION"
+        vehicle.verification_status = "PENDING"
 
     try:
         db.add(vehicle)
@@ -76,6 +101,23 @@ def create_vehicle(
     return vehicle
 
 
+@router.patch("/{vehicle_id}/verification", response_model=VehicleResponse)
+def verify_vehicle(vehicle_id: int, verified: bool, operational_status: str = "OPERATIONAL", db: Session = Depends(get_db), current_user: User = Depends(require_roles("ADMIN"))):
+    vehicle = db.query(Vehicle).filter_by(id=vehicle_id).with_for_update().first()
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    if operational_status not in {"OPERATIONAL", "MAINTENANCE", "OUT_OF_SERVICE"}:
+        raise HTTPException(status_code=422, detail="Invalid vehicle operational status")
+    vehicle.verification_status = "VERIFIED" if verified else "REJECTED"
+    vehicle.verified_by_id = current_user.id
+    vehicle.verified_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+    vehicle.operational_status = operational_status
+    vehicle.availability_status = "AVAILABLE" if verified and operational_status == "OPERATIONAL" else "UNAVAILABLE"
+    db.commit()
+    db.refresh(vehicle)
+    return vehicle
+
+
 # 2. Get all vehicles
 @router.get(
     "/",
@@ -88,6 +130,15 @@ def get_all_vehicles(
     )
 ):
     return db.query(Vehicle).all()
+
+
+@router.get("/me", response_model=list[VehicleResponse])
+def get_my_vehicles(db: Session = Depends(get_db), current_user: User = Depends(require_roles("VOLUNTEER", "ORGANIZATION"))):
+    if current_user.role.upper() == "VOLUNTEER":
+        volunteer = db.query(Volunteer).filter_by(user_id=current_user.id).first()
+        return db.query(Vehicle).filter_by(volunteer_id=volunteer.id if volunteer else -1).all()
+    organization = organization_for_user(db, current_user.id)
+    return db.query(Vehicle).filter_by(organization_id=organization.id if organization else -1).all()
 
 
 # 3. Get available vehicles
@@ -140,7 +191,7 @@ def update_vehicle(
     vehicle_id: int,
     payload: VehicleUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("ADMIN"))
+    current_user: User = Depends(require_roles("ADMIN", "ORGANIZATION", "VOLUNTEER"))
 ):
     vehicle = db.query(Vehicle).filter(
         Vehicle.id == vehicle_id
@@ -152,10 +203,25 @@ def update_vehicle(
             detail="Vehicle not found"
         )
 
+    if current_user.role.upper() == "ORGANIZATION":
+        organization = organization_for_user(db, current_user.id)
+        if not organization or vehicle.organization_id != organization.id:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+    if current_user.role.upper() == "VOLUNTEER":
+        owner = db.query(Volunteer).filter_by(user_id=current_user.id).first()
+        if not owner or vehicle.volunteer_id != owner.id:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+
     if has_active_allocation(db, vehicle.id):
         raise HTTPException(status_code=409, detail="Vehicle is assigned to an active allocation")
 
     update_data = payload.model_dump(exclude_unset=True)
+
+    update_data.pop("organization_id", None)
+    update_data.pop("volunteer_id", None)
+    update_data.pop("availability_status", None)
+    if current_user.role.upper() != "ADMIN":
+        update_data.pop("registration_number", None)
 
     for field, value in update_data.items():
         setattr(vehicle, field, value)
@@ -183,7 +249,7 @@ def update_vehicle_availability(
     payload: VehicleUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "VOLUNTEER")
+        require_roles("ADMIN", "VOLUNTEER", "ORGANIZATION")
     )
 ):
     if payload.availability_status is None:
@@ -212,6 +278,19 @@ def update_vehicle_availability(
                 status_code=403,
                 detail="You can update only your own vehicle's availability"
             )
+    elif current_user.role.upper() == "ORGANIZATION":
+        organization = organization_for_user(db, current_user.id)
+        if not organization or vehicle.organization_id != organization.id:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        if payload.availability_status == "AVAILABLE":
+            blockers = organization_operational_eligibility_blockers(db, organization)
+            if blockers:
+                raise HTTPException(status_code=409, detail={
+                    "code": "ORGANIZATION_OPERATIONAL_ELIGIBILITY_INCOMPLETE", "missing": blockers,
+                })
+
+    if current_user.role.upper() != "ADMIN" and payload.availability_status == "AVAILABLE" and (vehicle.verification_status != "VERIFIED" or vehicle.operational_status != "OPERATIONAL"):
+        raise HTTPException(status_code=409, detail="Only administrator-verified operational vehicles can be made available")
 
     if has_active_allocation(db, vehicle.id) and payload.availability_status != "IN_USE":
         raise HTTPException(status_code=409, detail="Vehicle is assigned to an active allocation")

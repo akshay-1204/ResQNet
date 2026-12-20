@@ -4,6 +4,7 @@ from langgraph.graph import StateGraph, START, END
 from sqlalchemy.orm import Session
 
 from app.ai.agents.location_agent import analyze_request_location
+from app.core.safe_tracing import traced
 
 
 class LocationState(TypedDict):
@@ -12,6 +13,7 @@ class LocationState(TypedDict):
     location_result: dict | None
 
 
+@traced("workflow.location")
 def location_node(state: LocationState, *, db: Session) -> dict:
     """
     Execute the Location Agent with an existing

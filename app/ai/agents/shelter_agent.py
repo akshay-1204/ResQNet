@@ -1,198 +1,81 @@
-
+"""Read-only shelter recommendations via Batch 7 authoritative matching."""
 from typing import TypedDict
-
-from langgraph.graph import StateGraph, START, END
 from sqlalchemy.orm import Session
+from langgraph.graph import StateGraph, START, END
 
-from app.models.models import ReliefRequest, Shelter
-from app.ai.agents.location_agent import find_nearby_shelters
-from app.schemas.shelter_agent import (
-    ShelterRecommendation,
-    ShelterAgentResult,
-)
+from app.models.models import ReliefRequest
+from app.schemas.shelter_agent import ShelterRecommendation, ShelterAgentResult
+from app.services.relief_operations import match_resources
+from app.core.safe_tracing import traced
 
 
 class ShelterAgentState(TypedDict, total=False):
     request_id: int
-    people_count: int
-    latitude: float | None
-    longitude: float | None
-    missing_information: list[str]
+    request: ReliefRequest
+    matching_result: dict
     result: ShelterAgentResult
 
 
 def build_shelter_graph(db: Session):
-    """
-    Build a LangGraph workflow for shelter recommendations.
-
-    The database session is scoped to this workflow.
-    No shelter allocation or occupancy updates occur.
-    """
-
     def load_request(state: ShelterAgentState) -> dict:
         request_id = state["request_id"]
-
-        if request_id <= 0:
+        if type(request_id) is not int or request_id <= 0:
             raise ValueError("request_id must be positive")
-
         request = db.get(ReliefRequest, request_id)
-
         if request is None:
-            raise ValueError(
-                f"Relief request {request_id} not found"
-            )
+            raise ValueError("Relief request not found")
+        if type(request.people_count) is not int or request.people_count <= 0:
+            raise ValueError("Invalid people_count")
+        return {"request": request}
 
-        if request.people_count is None or request.people_count <= 0:
-            raise ValueError(
-                "Relief request must have a positive people_count"
-            )
+    def query_authoritative_matches(state: ShelterAgentState) -> dict:
+        return {"matching_result": match_resources(db, state["request"], limit=100)}
 
+    def prepare_result(state: ShelterAgentState) -> dict:
+        request = state["request"]
+        candidates = [c for c in state["matching_result"].get("candidates", []) if c.get("kind") == "SHELTER"]
+        recommendations = [ShelterRecommendation(
+            shelter_id=c["shelter_id"], name=c["shelter_name"], address=c["address"],
+            available_capacity=c["available_capacity"], requested_people=request.people_count,
+            can_accommodate=c["available_capacity"] >= request.people_count,
+            facilities=c.get("facilities", []), distance_km=c.get("distance_km"),
+            organization_id=c.get("organization_id"), total_capacity=c["total_capacity"],
+            current_occupancy=c["current_occupancy"], reserved_occupancy=c["reserved_occupancy"],
+            accessibility=c.get("accessibility", {}), reasons=c.get("reasons", []),
+            limitations=c.get("limitations", []),
+            reason=("Capacity and operational suitability checked by Batch 7 matching service."),
+        ) for c in candidates]
+        recommendations.sort(key=lambda item: (not item.can_accommodate, item.distance_km is None,
+            item.distance_km if item.distance_km is not None else float("inf"), item.shelter_id))
         missing = []
-
-        if not request.location or not request.location.strip():
-            missing.append("location")
-
-        if request.latitude is None or request.longitude is None:
+        if request.latitude is None or request.longitude is None or not request.location_confirmed:
             missing.append("gps_coordinates")
-
-        return {
-            "people_count": request.people_count,
-            "latitude": request.latitude,
-            "longitude": request.longitude,
-            "missing_information": missing,
-        }
-
-    def recommend_shelters(state: ShelterAgentState) -> dict:
-        people_count = state["people_count"]
-
-        # Examine all active shelters with available capacity,
-        # not only the closest five.
-        candidate_count = (
-            db.query(Shelter)
-            .filter(
-                Shelter.status == "ACTIVE",
-                Shelter.current_occupancy < Shelter.total_capacity,
-            )
-            .count()
-        )
-
-        nearby_shelters = find_nearby_shelters(
-            db=db,
-            latitude=state["latitude"],
-            longitude=state["longitude"],
-            limit=max(1, candidate_count),
-        )
-
-        recommendations = []
-
-        for shelter in nearby_shelters:
-            can_accommodate = (
-                shelter.available_capacity >= people_count
-            )
-
-            if can_accommodate:
-                reason = (
-                    "Sufficient capacity for the entire group."
-                )
-            else:
-                reason = (
-                    "Insufficient capacity for the entire group; "
-                    "partial accommodation may be possible "
-                    "subject to approval."
-                )
-
-            if shelter.distance_km is None:
-                reason += " GPS distance is unavailable."
-            else:
-                reason += (
-                    f" Straight-line distance: "
-                    f"{shelter.distance_km:.2f} km."
-                )
-
-            recommendations.append(
-                ShelterRecommendation(
-                    shelter_id=shelter.shelter_id,
-                    name=shelter.name,
-                    address=shelter.address,
-                    available_capacity=shelter.available_capacity,
-                    requested_people=people_count,
-                    can_accommodate=can_accommodate,
-                    facilities=shelter.facilities,
-                    distance_km=shelter.distance_km,
-                    reason=reason,
-                )
-            )
-
-        # Rank shelters accommodating the whole group first.
-        # Within each group, prefer known shorter distances.
-        recommendations.sort(
-            key=lambda shelter: (
-                not shelter.can_accommodate,
-                shelter.distance_km is None,
-                shelter.distance_km
-                if shelter.distance_km is not None
-                else float("inf"),
-                shelter.shelter_id,
-            )
-        )
-
-        insufficient_capacity = not any(
-            shelter.can_accommodate
-            for shelter in recommendations
-        )
-
+        if not recommendations:
+            missing.append("eligible_operational_shelter")
         result = ShelterAgentResult(
-            request_id=state["request_id"],
-            people_count=people_count,
+            request_id=request.id, people_count=request.people_count,
             recommended_shelters=recommendations,
-            insufficient_capacity=insufficient_capacity,
-            missing_information=state["missing_information"],
+            insufficient_capacity=not any(r.can_accommodate for r in recommendations),
+            missing_information=missing,
         )
-
         return {"result": result}
 
     graph = StateGraph(ShelterAgentState)
-
     graph.add_node("load_request", load_request)
-    graph.add_node("recommend_shelters", recommend_shelters)
-
+    graph.add_node("query_authoritative_matches", query_authoritative_matches)
+    graph.add_node("prepare_result", prepare_result)
     graph.add_edge(START, "load_request")
-    graph.add_edge("load_request", "recommend_shelters")
-    graph.add_edge("recommend_shelters", END)
-
+    graph.add_edge("load_request", "query_authoritative_matches")
+    graph.add_edge("query_authoritative_matches", "prepare_result")
+    graph.add_edge("prepare_result", END)
     return graph.compile()
 
 
-def analyze_shelter_request(
-    db: Session,
-    request_id: int,
-    shelter_limit: int = 5,
-) -> ShelterAgentResult:
-    """
-    Return ranked shelter recommendations for a relief request.
-
-    Does not reserve places, allocate shelters,
-    or change database occupancy.
-    """
-
+@traced("agent.shelter")
+def analyze_shelter_request(db: Session, request_id: int, shelter_limit: int = 5) -> ShelterAgentResult:
     if shelter_limit <= 0:
-        raise ValueError(
-            "shelter_limit must be greater than zero"
-        )
-
-    graph = build_shelter_graph(db)
-
-    final_state = graph.invoke({
-        "request_id": request_id,
-    })
-
-    result = ShelterAgentResult.model_validate(
-        final_state["result"]
-    )
-
-    # Limit output only after evaluating every candidate.
-    result.recommended_shelters = (
-        result.recommended_shelters[:shelter_limit]
-    )
-
+        raise ValueError("shelter_limit must be greater than zero")
+    state = build_shelter_graph(db).invoke({"request_id": request_id})
+    result = ShelterAgentResult.model_validate(state["result"])
+    result.recommended_shelters = result.recommended_shelters[:shelter_limit]
     return result

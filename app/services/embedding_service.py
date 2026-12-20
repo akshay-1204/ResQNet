@@ -1,9 +1,38 @@
 import math
 from numbers import Real
+import requests
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception
 
 from app.core.nvidia_client import get_nvidia_embeddings
 
 EMBEDDING_DIMENSION = 2048
+
+
+def _is_transient_provider_error(exc: BaseException) -> bool:
+    # Do not replay permanent HTTP 4xx/configuration errors. The NVIDIA
+    # integration exposes network failures as requests exceptions and its
+    # asynchronous inference polling timeout as built-in TimeoutError.
+    return isinstance(exc, (requests.ConnectionError, requests.Timeout, TimeoutError))
+
+
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
+    retry=retry_if_exception(_is_transient_provider_error),
+    reraise=True,
+)
+def _embed_documents(client, texts: list[str]):
+    return client.embed_documents(texts)
+
+
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
+    retry=retry_if_exception(_is_transient_provider_error),
+    reraise=True,
+)
+def _embed_query(client, query: str):
+    return client.embed_query(query)
 
 
 def validate_embedding(vector: list[float]) -> list[float]:
@@ -46,7 +75,7 @@ def generate_document_embeddings(
 
     embeddings_client = get_nvidia_embeddings()
 
-    vectors = embeddings_client.embed_documents(texts)
+    vectors = _embed_documents(embeddings_client, texts)
 
     if len(vectors) != len(texts):
         raise ValueError(
@@ -68,6 +97,6 @@ def generate_query_embedding(
 
     embeddings_client = get_nvidia_embeddings()
 
-    vector = embeddings_client.embed_query(query)
+    vector = _embed_query(embeddings_client, query)
 
     return validate_embedding(vector)

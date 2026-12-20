@@ -4,15 +4,15 @@ import streamlit as st
 
 from components.top_navigation import render_top_navigation
 from services.api_client import get_collection, request_api
+from components.presentation import render_record_table
+from components.page_access import require_page_user
 
 st.set_page_config(page_title="Resource Management | ResQNet", page_icon="📦", layout="wide")
 css = Path(__file__).resolve().parents[1] / "styles" / "dashboard.css"
 if css.exists(): st.markdown(f"<style>{css.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+user = require_page_user({"ADMIN", "RELIEF_COORDINATOR"}, portal_hint="Administrator")
+role = str(user.get("role", "")).upper()
 render_top_navigation()
-role = str((st.session_state.get("user") or {}).get("role", "")).upper()
-if not st.session_state.get("token") or role not in {"ADMIN", "RELIEF_COORDINATOR"}:
-    st.error("Resource management requires authorized relief staff access.")
-    st.stop()
 resources, resources_error = get_collection("/resources/")
 inventory, inventory_error = get_collection("/inventory/")
 st.title("Resource and Inventory Management")
@@ -24,11 +24,11 @@ resources_tab, inventory_tab, admin_tab = st.tabs(["Resources", "Inventory", "Ad
 with resources_tab:
     if resources_error: st.warning(resources_error)
     elif not resources: st.info("No resource types have been created.")
-    else: st.dataframe(resources, hide_index=True, use_container_width=True)
+    else: render_record_table(resources)
 with inventory_tab:
     if inventory_error: st.warning(inventory_error)
     elif not inventory: st.info("No inventory records have been created.")
-    else: st.dataframe(inventory, hide_index=True, use_container_width=True)
+    else: render_record_table(inventory)
 with admin_tab:
     if role != "ADMIN":
         st.info("Only administrators can create resource and inventory records.")

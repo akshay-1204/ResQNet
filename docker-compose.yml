@@ -1,0 +1,46 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${RESQNET_DOCKER_DATABASE_URL:?Set RESQNET_DOCKER_DATABASE_URL in the ignored .env.docker file}
+      RESQNET_MIGRATION_DATABASE_URL: ${RESQNET_MIGRATION_DATABASE_URL:?Set RESQNET_MIGRATION_DATABASE_URL in the ignored .env.docker file}
+      RESQNET_DOCUMENT_STORAGE_PROVIDER: local
+      RESQNET_DOCUMENT_STORAGE_DIRECTORY: /srv/resqnet/uploads/documents
+      RESQNET_EMAIL_TRANSPORT: CAPTURE
+      RESQNET_EMAIL_CAPTURE_DIRECTORY: /var/lib/resqnet/email-capture
+      RESQNET_LANGSMITH_TRACING: "false"
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      AWS_SESSION_TOKEN: ""
+      AWS_S3_BUCKET_NAME: ""
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${RESQNET_BACKEND_PORT:-18000}:8000"
+    volumes:
+      - smoke_documents:/srv/resqnet/uploads
+      - smoke_email_capture:/var/lib/resqnet/email-capture
+    restart: unless-stopped
+    networks: [resqnet]
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    environment:
+      RESQNET_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${RESQNET_FRONTEND_PORT:-18501}:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [resqnet]
+networks:
+  resqnet:
+volumes:
+  smoke_documents:
+  smoke_email_capture:

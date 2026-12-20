@@ -10,9 +10,12 @@ class ResourceRecommendation(BaseModel):
 
     organization_id: int = Field(gt=0)
     inventory_id: int = Field(gt=0)
+    offer_id: int | None = Field(default=None, gt=0)
 
     available_quantity: int = Field(ge=0)
     reserved_quantity: int = Field(ge=0)
+    dispatched_quantity: int = Field(default=0, ge=0)
+    damaged_quantity: int = Field(default=0, ge=0)
 
     requested_quantity: int | None = Field(
         default=None,
@@ -26,6 +29,8 @@ class ResourceRecommendation(BaseModel):
 
     can_fulfill: bool | None = None
     reason: str
+    limitations: list[str] = Field(default_factory=list)
+    availability_checked_at: str | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -47,5 +52,8 @@ class ResourceAgentResult(BaseModel):
     )
 
     insufficient_resources: bool | None = None
+    shortages: list[dict] = Field(default_factory=list)
+    vehicle_candidates: list[dict] = Field(default_factory=list)
+    ngo_candidates: list[dict] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")

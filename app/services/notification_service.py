@@ -12,6 +12,7 @@ from app.models.models import (
 EMAIL_STATUSES = {
     "NOT_REQUIRED",
     "PENDING",
+    "CAPTURED",
     "SENT",
     "FAILED",
 }

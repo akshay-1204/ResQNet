@@ -6,6 +6,7 @@ from langgraph.graph import StateGraph, START, END
 from app.ai.agents.intake_agent import (
     analyze_emergency_request,
 )
+from app.core.safe_tracing import traced
 
 
 class IntakeState(TypedDict):
@@ -13,6 +14,7 @@ class IntakeState(TypedDict):
     intake_result: dict | None
 
 
+@traced("workflow.intake")
 def intake_node(state: IntakeState) -> dict:
     """
     Execute the Intake Agent and update graph state.

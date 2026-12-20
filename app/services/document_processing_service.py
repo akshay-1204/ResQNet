@@ -4,6 +4,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.models.models import Document
+from app.services.document_storage import read_document
 
 from app.services.pdf_service import extract_text_from_pdf
 from app.services.docx_service import extract_text_from_docx
@@ -41,24 +42,16 @@ def process_document(
 
     # Step 2: Validate stored file path
     file_path = Path(document.file_path)
-
-    if not file_path.is_file():
-        raise FileNotFoundError(
-            "Stored document file not found"
-        )
+    content = read_document(document.file_path, expected_sha256=document.sha256)
 
     # Step 3: Extract text based on file format
     file_extension = file_path.suffix.lower()
 
     if file_extension == ".pdf":
-        pages = extract_text_from_pdf(
-            str(file_path)
-        )
+        pages = extract_text_from_pdf(content)
 
     elif file_extension == ".docx":
-        pages = extract_text_from_docx(
-            str(file_path)
-        )
+        pages = extract_text_from_docx(content)
 
     else:
         raise ValueError(

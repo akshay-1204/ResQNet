@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.models import (
     ApprovalRequest,
+    AdminMFACredential,
     ReliefRequest,
     User,
 )
@@ -17,6 +18,7 @@ ApprovalStatus = Literal[
     "APPROVED",
     "REJECTED",
     "EXPIRED",
+    "CHANGES_REQUESTED",
 ]
 
 ALLOWED_ROLES = {
@@ -115,7 +117,7 @@ def verify_workflow_approval(
             raise ValueError("Expired approval has inconsistent metadata")
         return "EXPIRED"
 
-    if approval.decision not in ("APPROVED", "REJECTED"):
+    if approval.decision not in ("APPROVED", "REJECTED", "CHANGES_REQUESTED"):
         raise ValueError("Unsupported approval decision")
 
     if (
@@ -130,11 +132,21 @@ def verify_workflow_approval(
 
     if (
         approver is None
-        or approver.role not in ALLOWED_ROLES
+        or approver.role != "ADMIN"
     ):
         raise PermissionError(
-            "Approval was not recorded by an authorized role"
+            "Critical allocation approval must be recorded by an administrator"
         )
+
+    mfa = db.query(AdminMFACredential).filter(
+        AdminMFACredential.user_id == approver.id,
+        AdminMFACredential.confirmed_at.is_not(None),
+    ).first()
+    if mfa is None:
+        raise PermissionError("Administrator approval requires confirmed MFA")
+
+    if approval.decision not in {"APPROVED", "REJECTED", "CHANGES_REQUESTED"}:
+        raise ValueError("Unsupported approval decision")
 
     return approval.decision
 

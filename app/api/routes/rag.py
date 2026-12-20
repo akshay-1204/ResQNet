@@ -40,7 +40,7 @@ def search_documents(
     payload: RAGSearchRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
+        require_roles("ADMIN", "CITIZEN", "VOLUNTEER", "NGO", "RELIEF_COORDINATOR")
     )
 ):
     """
@@ -56,13 +56,23 @@ def search_documents(
             query=payload.query,
             current_user=current_user,
             top_k=payload.top_k,
-            document_id=payload.document_id
+            document_id=payload.document_id,
+            disaster_id=payload.disaster_id,
+            relief_request_id=payload.relief_request_id,
+            assistance_category=payload.assistance_category,
+            state=payload.state,
+            district=payload.district,
+            locality=payload.locality,
+            include_inactive=payload.include_inactive,
         )
 
         return RAGSearchResponse(
             query=payload.query,
             total_results=len(results),
-            results=results
+            results=results,
+            evidence_found=bool(results),
+            insufficient_knowledge=not bool(results),
+            requires_human_review=not bool(results),
         )
 
     except PermissionError as error:
@@ -84,11 +94,11 @@ def search_documents(
         )
 
     except Exception:
-        logger.exception("RAG document search failed")
+        logger.warning("RAG document search failed for user %s", current_user.id)
 
         raise HTTPException(
-            status_code=500,
-            detail="Document search failed"
+            status_code=503,
+            detail="Policy retrieval is temporarily unavailable"
         )
 
 
@@ -100,7 +110,7 @@ def ask_documents(
     payload: RAGAskRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
+        require_roles("ADMIN", "CITIZEN", "VOLUNTEER", "NGO", "RELIEF_COORDINATOR")
     )
 ):
     """
@@ -116,7 +126,14 @@ def ask_documents(
             question=payload.question,
             current_user=current_user,
             top_k=payload.top_k,
-            document_id=payload.document_id
+            document_id=payload.document_id,
+            disaster_id=payload.disaster_id,
+            relief_request_id=payload.relief_request_id,
+            assistance_category=payload.assistance_category,
+            state=payload.state,
+            district=payload.district,
+            locality=payload.locality,
+            include_inactive=payload.include_inactive,
         )
 
         return RAGAskResponse(**result)
@@ -140,9 +157,9 @@ def ask_documents(
         )
 
     except Exception:
-        logger.exception("RAG answer generation failed")
+        logger.warning("RAG answer generation failed for user %s", current_user.id)
 
         raise HTTPException(
-            status_code=500,
-            detail="RAG answer generation failed"
+            status_code=503,
+            detail="Policy answer service is temporarily unavailable"
         )

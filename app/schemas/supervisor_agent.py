@@ -1,4 +1,4 @@
-from typing import Literal
+﻿from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -73,6 +73,7 @@ class SupervisorProposalInput(SupervisorAgentInput):
     reviewer_id: int | None = Field(default=None, gt=0)
     review_timeout_hours: int = Field(default=24, ge=1, le=168)
     vehicle_id: int | None = Field(default=None, gt=0)
+    vehicle_cargo_weight_kg: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     review_timeout_hours: int = Field(default=24, ge=1, le=168)
 
 
@@ -89,6 +90,15 @@ class SupervisorAgentResult(BaseModel):
     allocation: AllocationAgentResult
 
     policy: PolicyAgentResult | None = None
+
+    fraud_review_status: str | None = None
+    fraud_risk_score: float | None = Field(default=None, ge=0, le=1)
+    fraud_reason_codes: list[str] = Field(default_factory=list)
+    executed_agents: list[str] = Field(default_factory=list)
+    skipped_agents: dict[str, str] = Field(default_factory=dict)
+    disaster_reference: str | None = None
+    disaster_config_version: int | None = None
+    policy_evidence_status: str = "NOT_CHECKED"
 
     missing_information: list[str] = Field(
         default_factory=list

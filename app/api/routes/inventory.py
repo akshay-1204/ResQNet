@@ -4,7 +4,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.database.db import get_db
-from app.models.models import Inventory, Organization, Resource, User
+from app.models.models import Inventory, Organization, Resource, User, InventoryMovement
+from app.models.models import OrganizationApplicant
+from app.schemas.relief_operations import InventoryAdjustment
+from app.services.relief_operations import organization_for_user, organization_operational_eligibility_blockers
 from app.schemas.inventory import (
     InventoryCreate,
     InventoryUpdate,
@@ -65,10 +68,16 @@ def create_inventory(
         )
 
     inventory = Inventory(**payload.model_dump())
+    inventory.physical_quantity = payload.available_quantity + payload.reserved_quantity
 
     db.add(inventory)
 
     try:
+        db.flush()
+        if inventory.physical_quantity > 0:
+            db.add(InventoryMovement(inventory_id=inventory.id, organization_id=inventory.organization_id,
+                actor_user_id=current_user.id, movement_type="RECEIPT", quantity=inventory.physical_quantity,
+                reason="Initial stock receipt", idempotency_key=f"initial:{inventory.organization_id}:{inventory.id}"))
         db.commit()
         db.refresh(inventory)
     except IntegrityError:
@@ -79,6 +88,99 @@ def create_inventory(
         )
 
     return inventory
+
+
+@router.post("/me", status_code=status.HTTP_201_CREATED)
+def create_my_inventory(payload: InventoryCreate, db: Session = Depends(get_db), current_user: User = Depends(require_roles("ORGANIZATION"))):
+    organization = organization_for_user(db, current_user.id, verified=False)
+    if not organization:
+        raise HTTPException(status_code=404, detail="Organization application not found")
+    blockers = organization_operational_eligibility_blockers(db, organization)
+    if blockers:
+        raise HTTPException(status_code=409, detail={
+            "code": "ORGANIZATION_OPERATIONAL_ELIGIBILITY_INCOMPLETE", "missing": blockers,
+        })
+    if payload.organization_id != organization.id:
+        raise HTTPException(status_code=403, detail="Inventory must belong to the authenticated organization")
+    resource = db.get(Resource, payload.resource_id)
+    if not resource:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    row = Inventory(**payload.model_dump())
+    row.physical_quantity = payload.available_quantity + payload.reserved_quantity
+    db.add(row)
+    try:
+        db.flush()
+        if row.physical_quantity:
+            db.add(InventoryMovement(inventory_id=row.id, organization_id=organization.id, actor_user_id=current_user.id,
+                movement_type="RECEIPT", quantity=row.physical_quantity, reason="Initial stock receipt",
+                idempotency_key=f"initial:{organization.id}:{row.id}"))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Inventory already exists for this organization and resource location")
+    db.refresh(row)
+    return row
+
+
+@router.get("/me")
+def get_my_inventory(db: Session = Depends(get_db), current_user: User = Depends(require_roles("ORGANIZATION"))):
+    organization = organization_for_user(db, current_user.id)
+    if not organization:
+        raise HTTPException(status_code=404, detail="Organization application not found")
+    return db.query(Inventory).filter_by(organization_id=organization.id).order_by(Inventory.id).all()
+
+
+@router.post("/{inventory_id}/adjustments")
+def adjust_inventory(inventory_id: int, payload: InventoryAdjustment, db: Session = Depends(get_db), current_user: User = Depends(require_roles("ADMIN", "ORGANIZATION"))):
+    organization = None
+    if current_user.role.upper() == "ORGANIZATION":
+        organization = organization_for_user(db, current_user.id, verified=False)
+        if not organization:
+            raise HTTPException(status_code=404, detail="Organization application not found")
+        blockers = organization_operational_eligibility_blockers(db, organization)
+        if blockers:
+            raise HTTPException(status_code=409, detail={
+                "code": "ORGANIZATION_OPERATIONAL_ELIGIBILITY_INCOMPLETE", "missing": blockers,
+            })
+    query = db.query(Inventory).filter(Inventory.id == inventory_id)
+    if organization:
+        query = query.filter(Inventory.organization_id == organization.id)
+    row = query.with_for_update().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Inventory record not found")
+    org_id = row.organization_id
+    existing = db.query(InventoryMovement).filter_by(organization_id=org_id, idempotency_key=payload.idempotency_key).first()
+    if existing:
+        expected_type = ("DAMAGED" if payload.adjustment_type == "DAMAGE" else
+                         "ADJUSTMENT_IN" if payload.quantity_delta > 0 else "ADJUSTMENT_OUT")
+        if existing.inventory_id == row.id and existing.reason == payload.reason and existing.movement_type == expected_type and existing.quantity == abs(payload.quantity_delta):
+            return {"inventory_id": row.id, "physical_quantity": row.physical_quantity, "available_quantity": row.available_quantity, "movement_id": existing.id}
+        raise HTTPException(status_code=409, detail="Idempotency key was used for a different adjustment")
+    if payload.adjustment_type == "DAMAGE":
+        damaged_quantity = payload.quantity_delta
+        if row.available_quantity < damaged_quantity:
+            raise HTTPException(status_code=409, detail="Damage quantity exceeds uncommitted available stock")
+        row.available_quantity -= damaged_quantity
+        row.damaged_quantity += damaged_quantity
+        movement_type, movement_quantity = "DAMAGED", damaged_quantity
+    else:
+        if payload.quantity_delta < 0 and row.available_quantity < abs(payload.quantity_delta):
+            raise HTTPException(status_code=409, detail="Adjustment cannot reduce stock already committed or unavailable")
+        row.available_quantity += payload.quantity_delta
+        row.physical_quantity += payload.quantity_delta
+        movement_type = "ADJUSTMENT_IN" if payload.quantity_delta > 0 else "ADJUSTMENT_OUT"
+        movement_quantity = abs(payload.quantity_delta)
+    movement = InventoryMovement(inventory_id=row.id, organization_id=org_id, actor_user_id=current_user.id,
+        movement_type=movement_type, quantity=movement_quantity,
+        reason=payload.reason, idempotency_key=payload.idempotency_key)
+    db.add(movement)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Inventory adjustment conflicts with a concurrent update")
+    db.refresh(row)
+    return {"inventory_id": row.id, "physical_quantity": row.physical_quantity, "available_quantity": row.available_quantity, "movement_id": movement.id}
 
 
 # 2. Get all inventory records
@@ -160,6 +262,16 @@ def get_inventory_by_id(
             detail="Inventory record not found"
         )
 
+    if current_user.role.upper() == "ORGANIZATION":
+        organization = organization_for_user(db, current_user.id, verified=False)
+        if not organization or inventory.organization_id != organization.id:
+            raise HTTPException(status_code=404, detail="Inventory record not found")
+        blockers = organization_operational_eligibility_blockers(db, organization)
+        if blockers:
+            raise HTTPException(status_code=409, detail={
+                "code": "ORGANIZATION_OPERATIONAL_ELIGIBILITY_INCOMPLETE", "missing": blockers,
+            })
+
     return inventory
 
 
@@ -172,7 +284,7 @@ def update_inventory(
     inventory_id: int,
     payload: InventoryUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("ADMIN"))
+    current_user: User = Depends(require_roles("ADMIN", "ORGANIZATION"))
 ):
     inventory = db.query(Inventory).filter(
         Inventory.id == inventory_id
@@ -184,10 +296,23 @@ def update_inventory(
             detail="Inventory record not found"
         )
 
+    if current_user.role.upper() == "ORGANIZATION":
+        organization = organization_for_user(db, current_user.id, verified=False)
+        if not organization or inventory.organization_id != organization.id:
+            raise HTTPException(status_code=404, detail="Inventory record not found")
+        blockers = organization_operational_eligibility_blockers(db, organization)
+        if blockers:
+            raise HTTPException(status_code=409, detail={
+                "code": "ORGANIZATION_OPERATIONAL_ELIGIBILITY_INCOMPLETE", "missing": blockers,
+            })
+
     update_data = payload.model_dump(
         exclude_unset=True,
         exclude_none=True
     )
+
+    if {"available_quantity", "reserved_quantity"} & set(update_data):
+        raise HTTPException(status_code=409, detail="Inventory quantities must be changed through the audited adjustments endpoint")
 
     for field, value in update_data.items():
         setattr(inventory, field, value)

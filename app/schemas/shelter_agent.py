@@ -20,6 +20,13 @@ class ShelterRecommendation(BaseModel):
     )
 
     reason: str
+    organization_id: int | None = None
+    total_capacity: int | None = Field(default=None, gt=0)
+    current_occupancy: int | None = Field(default=None, ge=0)
+    reserved_occupancy: int = Field(default=0, ge=0)
+    accessibility: dict = Field(default_factory=dict)
+    reasons: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
 
 
 class ShelterAgentResult(BaseModel):

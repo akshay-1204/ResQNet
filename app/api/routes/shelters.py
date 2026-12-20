@@ -36,6 +36,9 @@ def create_shelter(
     # A shelter manager can register only themselves as manager.
     if current_user.role.upper() == "SHELTER_MANAGER":
         shelter_data["manager_id"] = current_user.id
+        shelter_data["organization_id"] = None
+        shelter_data["operationally_suitable"] = False
+        shelter_data["operational_status"] = "PENDING_REVIEW"
 
     shelter = Shelter(**shelter_data)
 
@@ -79,7 +82,9 @@ def get_available_shelters(
 ):
     return db.query(Shelter).filter(
         Shelter.status == "ACTIVE",
-        Shelter.current_occupancy < Shelter.total_capacity
+        Shelter.operational_status == "OPERATIONAL",
+        Shelter.operationally_suitable.is_(True),
+        Shelter.current_occupancy + Shelter.reserved_occupancy < Shelter.total_capacity
     ).all()
 
 
@@ -145,11 +150,14 @@ def update_shelter(
         "current_occupancy", shelter.current_occupancy
     )
 
-    if new_occupancy > new_capacity:
+    new_reserved = shelter.reserved_occupancy
+    if new_occupancy + new_reserved > new_capacity:
         raise HTTPException(
             status_code=400,
-            detail="Current occupancy cannot exceed total capacity"
+            detail="Occupancy plus reserved spaces cannot exceed total capacity"
         )
+    if "operationally_suitable" in update_data and current_user.role.upper() != "ADMIN":
+        raise HTTPException(status_code=403, detail="Only administrators can confirm operational suitability")
 
     # Validate the final GPS coordinate pair.
     new_latitude = update_data.get(

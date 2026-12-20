@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">ResQNet rescue compass mark</title>
+  <rect x="4" y="4" width="88" height="88" rx="27" fill="#123b50"/>
+  <path d="M48 19 68 27v17c0 14-8 25-20 33-12-8-20-19-20-33V27z" fill="#e9f4ef"/>
+  <path d="M48 30v34M31 47h34" stroke="#147d79" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="48" cy="47" r="6" fill="#e8843b"/>
+</svg>

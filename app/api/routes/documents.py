@@ -1,603 +1,394 @@
-
-from io import BytesIO
+import json
 from pathlib import Path
+from urllib.parse import quote
 from uuid import uuid4
-from zipfile import BadZipFile, ZipFile
 
-from docx import Document as WordDocument
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    Form,
-    HTTPException,
-    UploadFile,
-    status,
-)
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from app.core.dependencies import get_current_user, require_roles
 from app.database.db import get_db
-from app.models.models import (
-    Document,
-    DocumentChunk,
-    Organization,
-    User,
+from app.models.models import Document, DocumentChunk, DocumentVersion, IngestionJob, User
+from app.schemas.document import DocumentResponse, DocumentUpdate, DocumentChunkResponse
+from app.schemas.knowledge import KnowledgeMetadata, DocumentMetadataUpdate
+from app.services.document_security import (
+    validate_document_bytes, safe_original_filename,
+    max_document_bytes, max_document_batch_files,
 )
-from app.schemas.document import (
-    DocumentUpdate,
-    DocumentResponse,
-    DocumentChunkResponse,
-)
-from app.core.dependencies import (
-    get_current_user,
-    require_roles,
-)
-from app.services.document_chunks import delete_document_chunks
-from app.services.document_processing_service import process_document
-
-
-router = APIRouter(
-    prefix="/documents",
-    tags=["Documents"],
+from app.services.document_storage import DocumentStorageError, read_document
+from app.services.knowledge_service import (
+    create_policy_document, process_policy_ingestion, retry_ingestion,
+    cancel_ingestion, activate_policy_version, archive_policy_document,
+    restore_archived_policy_for_review, authorized_document_stats,
 )
 
-# Store uploaded documents in resqnet/uploads/documents/
-UPLOAD_DIRECTORY = (
-    Path(__file__).resolve().parents[3]
-    / "uploads"
-    / "documents"
-)
-
-MAX_FILE_SIZE = 20 * 1024 * 1024
-MAX_DOCX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
-MAX_DOCX_ENTRIES = 2000
-
-ALLOWED_EXTENSIONS = {".pdf", ".docx"}
-
+router = APIRouter(prefix="/documents", tags=["Documents"])
 DOCUMENT_MEDIA_TYPES = {
     ".pdf": "application/pdf",
-    ".docx": (
-        "application/vnd.openxmlformats-officedocument."
-        "wordprocessingml.document"
-    ),
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 
 
-# Helper 1: Check document access permissions
-def check_document_access(
-    document: Document,
-    current_user: User,
-):
-    if current_user.role.upper() in [
-        "ADMIN",
-        "RELIEF_COORDINATOR",
-    ]:
-        return
-
-    if document.uploaded_by != current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to access this document",
-        )
+def validate_uploaded_document(file_content: bytes, extension: str):
+    """Compatibility wrapper for existing document validation callers."""
+    validate_document_bytes(file_content, extension)
 
 
-# Helper 2: Validate organization assignment
-def validate_organization_assignment(
-    db: Session,
-    organization_id: int,
-    current_user: User,
-):
-    if current_user.role.upper() not in [
-        "ADMIN",
-        "RELIEF_COORDINATOR",
-    ]:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Only administrators and relief coordinators "
-                "can assign an organization to a document"
-            ),
-        )
-
-    organization = db.query(Organization).filter(
-        Organization.id == organization_id
-    ).first()
-
-    if not organization:
-        raise HTTPException(
-            status_code=404,
-            detail="Organization not found",
-        )
-
-    return organization
-
-
-# Helper 3: Validate uploaded PDF or DOCX content
-def validate_uploaded_document(
-    file_content: bytes,
-    extension: str,
-):
-    if extension == ".pdf":
-        if not file_content.startswith(b"%PDF-"):
-            raise HTTPException(
-                status_code=400,
-                detail="Uploaded file is not a valid PDF",
-            )
-        return
-
-    if extension == ".docx":
+def _metadata(document_name: str, document_type: str, access_level: str, metadata_json: str | None) -> KnowledgeMetadata:
+    if metadata_json:
         try:
-            with ZipFile(BytesIO(file_content)) as archive:
-                entries = archive.infolist()
-
-                if len(entries) > MAX_DOCX_ENTRIES:
-                    raise ValueError("Too many DOCX archive entries")
-
-                total_uncompressed = sum(
-                    entry.file_size for entry in entries
-                )
-
-                if total_uncompressed > MAX_DOCX_UNCOMPRESSED_SIZE:
-                    raise ValueError("DOCX archive is too large")
-
-                names = set(archive.namelist())
-
-                if (
-                    "[Content_Types].xml" not in names
-                    or "word/document.xml" not in names
-                ):
-                    raise ValueError("Missing DOCX components")
-
-            # Confirm that python-docx can open the document.
-            WordDocument(BytesIO(file_content))
-
-        except (BadZipFile, ValueError, KeyError, OSError) as exc:
-            raise HTTPException(
-                status_code=400,
-                detail="Uploaded file is not a valid DOCX",
-            ) from exc
-
-        except Exception as exc:
-            raise HTTPException(
-                status_code=400,
-                detail="Uploaded file is not a valid DOCX",
-            ) from exc
-
-        return
-
-    raise HTTPException(
-        status_code=400,
-        detail="Only PDF and DOCX files are allowed",
-    )
+            raw = json.loads(metadata_json)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=422, detail="Document metadata must be valid JSON") from exc
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=422, detail="Document metadata must be an object")
+        raw.setdefault("document_name", document_name)
+        raw.setdefault("document_type", document_type)
+        raw.setdefault("access_level", access_level)
+    else:
+        # Legacy clients create an unverified review candidate; this default
+        # does not validate or activate a government policy.
+        raw = {
+            "document_name": document_name,
+            "document_type": document_type,
+            "access_level": access_level,
+            "category": document_type.upper(),
+            "issuing_authority": None,
+            "scope_level": "NATIONAL",
+            "authorized_roles": ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"],
+        }
+    try:
+        return KnowledgeMetadata.model_validate(raw)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Document metadata is invalid") from exc
 
 
-# 1. Upload a PDF or DOCX document
-@router.post(
-    "/upload",
-    response_model=DocumentResponse,
-    status_code=status.HTTP_201_CREATED,
-)
+def _upload_one(db: Session, *, content: bytes, filename: str, content_type: str | None,
+                metadata: KnowledgeMetadata, user: User, document_id: int | None = None):
+    try:
+        document, version, job = create_policy_document(
+            db, content=content, filename=filename, content_type=content_type,
+            metadata=metadata, uploaded_by=user.id, actor_user_id=user.id, document_id=document_id,
+        )
+        return document, version, job
+    except ValueError as exc:
+        message = str(exc)
+        if "already been uploaded" in message:
+            code = 409
+        elif message.startswith("Only PDF") or "not a valid PDF" in message or "malformed or unreadable" in message or "MIME type" in message or "size limit" in message:
+            code = 400
+        else:
+            code = 422
+        raise HTTPException(status_code=code, detail=message) from exc
+    except DocumentStorageError as exc:
+        raise HTTPException(status_code=503, detail="Document storage is temporarily unavailable") from exc
+
+
+@router.post("/upload", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
 async def upload_document(
     file: UploadFile = File(...),
     document_name: str = Form(...),
     document_type: str = Form(...),
-    access_level: str = Form(...),
+    access_level: str = Form(default="PUBLIC_POLICY"),
     organization_id: int | None = Form(default=None),
+    document_id: int | None = Form(default=None),
+    metadata_json: str | None = Form(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles("ADMIN")),
 ):
-    # Validate file extension
-    extension = (
-        Path(file.filename).suffix.lower()
-        if file.filename
-        else ""
-    )
-
-    if extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail="Only PDF and DOCX files are allowed",
-        )
-
-    # Validate optional organization assignment
     if organization_id is not None:
-        validate_organization_assignment(
-            db,
-            organization_id,
-            current_user,
-        )
-
-    # Read maximum allowed size + 1 byte
-    file_content = await file.read(MAX_FILE_SIZE + 1)
-
-    if len(file_content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="Document file size cannot exceed 20 MB",
-        )
-
-    # Validate document contents
-    validate_uploaded_document(
-        file_content,
-        extension,
+        raise HTTPException(status_code=422, detail="Policy documents cannot be scoped to a private organization")
+    original_name = safe_original_filename(file.filename)
+    file_size_limit = max_document_bytes()
+    content = await file.read(file_size_limit + 1)
+    if len(content) > file_size_limit:
+        raise HTTPException(status_code=413, detail="Document exceeds the configured size limit")
+    metadata = _metadata(document_name, document_type, access_level, metadata_json)
+    document, _version, _job = _upload_one(
+        db, content=content, filename=original_name, content_type=file.content_type,
+        metadata=metadata, user=current_user, document_id=document_id,
     )
+    return document
 
-    # Create upload directory
-    UPLOAD_DIRECTORY.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
 
-    # Generate unique filename with original extension
-    stored_filename = f"{uuid4().hex}{extension}"
-    file_path = UPLOAD_DIRECTORY / stored_filename
-
-    # Save file
+@router.post("/upload-batch", status_code=status.HTTP_201_CREATED)
+async def upload_document_batch(
+    files: list[UploadFile] = File(...),
+    metadata_json: str = Form(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN")),
+):
+    batch_limit = max_document_batch_files()
+    if not files or len(files) > batch_limit:
+        raise HTTPException(status_code=422, detail=f"Upload between 1 and {batch_limit} documents per batch")
     try:
-        file_path.write_bytes(file_content)
-
-    except OSError as exc:
-        raise HTTPException(
-            status_code=500,
-            detail="Could not store uploaded document",
-        ) from exc
-
-    # Save metadata
-    document = Document(
-        organization_id=organization_id,
-        document_name=document_name,
-        file_path=str(file_path),
-        document_type=document_type,
-        access_level=access_level,
-        uploaded_by=current_user.id,
-    )
-
-    try:
-        db.add(document)
-        db.commit()
-        db.refresh(document)
-
+        base_metadata = KnowledgeMetadata.model_validate(json.loads(metadata_json))
     except Exception as exc:
-        db.rollback()
-
-        try:
-            if file_path.exists():
-                file_path.unlink()
-        except OSError:
-            pass
-
-        raise HTTPException(
-            status_code=500,
-            detail="Could not save document information",
-        ) from exc
-
-    return document
-
-
-# 2. Get all accessible documents
-@router.get(
-    "/",
-    response_model=list[DocumentResponse],
-)
-def get_documents(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    query = db.query(Document)
-
-    if current_user.role.upper() not in [
-        "ADMIN",
-        "RELIEF_COORDINATOR",
-    ]:
-        query = query.filter(
-            Document.uploaded_by == current_user.id
+        raise HTTPException(status_code=422, detail="Document metadata is invalid") from exc
+    results = []
+    for uploaded in files:
+        filename = safe_original_filename(uploaded.filename)
+        file_size_limit = max_document_bytes()
+        content = await uploaded.read(file_size_limit + 1)
+        if len(content) > file_size_limit:
+            raise HTTPException(status_code=413, detail="A document exceeds the configured size limit")
+        metadata = base_metadata.model_copy(update={"document_name": Path(filename).stem[:200] or base_metadata.document_name})
+        document, version, job = _upload_one(
+            db, content=content, filename=filename, content_type=uploaded.content_type,
+            metadata=metadata, user=current_user,
         )
-
-    return query.order_by(
-        Document.created_at.desc()
-    ).all()
+        results.append({"document_id": document.id, "version_id": version.id, "job_id": job.id, "status": job.status})
+    return {"uploaded": len(results), "documents": results}
 
 
-# 3. Get document by ID
-@router.get(
-    "/{document_id}",
-    response_model=DocumentResponse,
-)
-def get_document(
-    document_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    document = db.query(Document).filter(
-        Document.id == document_id
-    ).first()
-
-    if not document:
-        raise HTTPException(
-            status_code=404,
-            detail="Document not found",
-        )
-
-    check_document_access(
-        document,
-        current_user,
-    )
-
-    return document
+@router.get("/", response_model=list[DocumentResponse])
+def get_documents(db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    return db.query(Document).order_by(Document.created_at.desc()).all()
 
 
-# 4. Update document metadata
-@router.put(
-    "/{document_id}",
-    response_model=DocumentResponse,
-)
-def update_document(
-    document_id: int,
-    payload: DocumentUpdate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
-    ),
-):
-    document = db.query(Document).filter(
-        Document.id == document_id
-    ).first()
-
-    if not document:
-        raise HTTPException(
-            status_code=404,
-            detail="Document not found",
-        )
-
-    update_data = payload.model_dump(
-        exclude_unset=True,
-        exclude_none=True,
-    )
-
-    if "organization_id" in update_data:
-        validate_organization_assignment(
-            db,
-            update_data["organization_id"],
-            current_user,
-        )
-
-    for field, value in update_data.items():
-        setattr(document, field, value)
-
-    db.commit()
-    db.refresh(document)
-
-    return document
+@router.get("/statistics")
+def get_knowledge_statistics(db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    stats = authorized_document_stats(db, actor_user_id=_user.id)
+    stats["documents_by_category"] = [{"category": row[0], "count": row[1]} for row in stats["documents_by_category"]]
+    stats["documents_by_scope"] = [{"scope": row[0], "count": row[1]} for row in stats["documents_by_scope"]]
+    return stats
 
 
-# 5. Download PDF or DOCX document
-@router.get("/{document_id}/download")
-def download_document(
-    document_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    document = db.query(Document).filter(
-        Document.id == document_id
-    ).first()
-
-    if not document:
-        raise HTTPException(
-            status_code=404,
-            detail="Document not found",
-        )
-
-    check_document_access(
-        document,
-        current_user,
-    )
-
-    file_path = Path(document.file_path)
-
-    if not file_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Stored document file not found",
-        )
-
-    extension = file_path.suffix.lower()
-
-    if extension not in DOCUMENT_MEDIA_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported stored document format",
-        )
-
-    return FileResponse(
-        path=str(file_path),
-        media_type=DOCUMENT_MEDIA_TYPES[extension],
-        filename=f"{document.document_name}{extension}",
-    )
+@router.get("/{document_id}/versions")
+def get_document_versions(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    if db.get(Document, document_id) is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    versions = db.query(DocumentVersion).filter_by(document_id=document_id).order_by(DocumentVersion.version_number.desc()).all()
+    result = []
+    for item in versions:
+        job = db.query(IngestionJob).filter_by(document_version_id=item.id).order_by(IngestionJob.created_at.desc(), IngestionJob.id.desc()).first()
+        result.append({
+            "id": item.id, "version_number": item.version_number, "file_hash": item.file_hash,
+            "original_filename": item.original_filename, "processing_status": item.processing_status,
+            "is_active": item.is_active, "activated_at": item.activated_at,
+            "total_pages": item.total_pages, "extracted_pages": item.extracted_pages,
+            "total_chunks": item.total_chunks, "embedded_chunks": item.embedded_chunks,
+            "metadata": item.metadata_json, "created_at": item.created_at,
+            "ingestion_job_id": job.id if job else None,
+            "ingestion_job_status": job.status if job else None,
+        })
+    return result
 
 
-# 6. Get chunks belonging to a document
-@router.get(
-    "/{document_id}/chunks",
-    response_model=list[DocumentChunkResponse],
-)
-def get_document_chunks(
-    document_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    document = db.query(Document).filter(
-        Document.id == document_id
-    ).first()
-
-    if not document:
-        raise HTTPException(
-            status_code=404,
-            detail="Document not found",
-        )
-
-    check_document_access(
-        document,
-        current_user,
-    )
-
-    return db.query(DocumentChunk).filter(
-        DocumentChunk.document_id == document_id
-    ).order_by(
-        DocumentChunk.page_number.asc(),
-        DocumentChunk.id.asc(),
-    ).all()
-
-
-# 7. Delete document and its stored file
-@router.delete("/{document_id}")
-def delete_document(
-    document_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles("ADMIN")
-    ),
-):
-    document = db.query(Document).filter(
-        Document.id == document_id
-    ).first()
-
-    if not document:
-        raise HTTPException(
-            status_code=404,
-            detail="Document not found",
-        )
-
-    file_path = Path(document.file_path)
-
-    try:
-        # DocumentChunk rows use delete-orphan cascade
-        db.delete(document)
-        db.commit()
-
-    except Exception as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=500,
-            detail="Could not delete document",
-        ) from exc
-
-    try:
-        if file_path.is_file():
-            file_path.unlink()
-
-    except OSError as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                "Document record deleted, but "
-                "physical file cleanup failed"
-            ),
-        ) from exc
-
+@router.get("/jobs/{job_id}")
+def get_ingestion_job(job_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    job = db.get(IngestionJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Ingestion job not found")
     return {
-        "message": (
-            "Document and its stored file "
-            "deleted successfully"
-        )
+        "id": job.id, "document_version_id": job.document_version_id, "status": job.status,
+        "stage": job.stage, "total_pages": job.total_pages, "extracted_pages": job.extracted_pages,
+        "total_chunks": job.total_chunks, "embedded_chunks": job.embedded_chunks,
+        "retry_count": job.retry_count, "error_summary": job.error_summary,
+        "started_at": job.started_at, "completed_at": job.completed_at, "created_at": job.created_at,
     }
 
 
-# 8. Delete document chunks
-@router.delete("/{document_id}/chunks")
-def delete_document_chunks_endpoint(
-    document_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles("ADMIN")
-    ),
-):
+@router.post("/jobs/{job_id}/retry")
+def retry_document_ingestion(job_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
     try:
-        deleted_count = delete_document_chunks(
-            db=db,
-            document_id=document_id,
+        job = retry_ingestion(db, job_id, actor_user_id=_user.id)
+        return {"job_id": job.id, "status": job.status}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_document_ingestion(job_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    try:
+        job = cancel_ingestion(db, job_id, actor_user_id=_user.id)
+        return {"job_id": job.id, "status": job.status}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/process")
+def process_document_job(job_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    try:
+        return process_policy_ingestion(db, job_id, actor_user_id=_user.id)
+    except ValueError as exc:
+        code = 409 if "claimed" in str(exc) or "available" in str(exc) else 422
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+
+@router.post("/{document_id}/versions/{version_id}/activate")
+def activate_document_version(document_id: int, version_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    try:
+        document = activate_policy_version(db, document_id, version_id, actor_user_id=_user.id)
+        return {"document_id": document.id, "active_version_id": document.active_version_id, "status": document.document_status}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/{document_id}/archive")
+def archive_document(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    try:
+        document = archive_policy_document(db, document_id, actor_user_id=_user.id)
+        return {"document_id": document.id, "status": document.document_status, "archived_at": document.archived_at}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{document_id}/versions/{version_id}/restore")
+def restore_document_for_review(
+    document_id: int,
+    version_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("ADMIN")),
+):
+    """Restore a verified archived version as an inactive review candidate."""
+    try:
+        document = restore_archived_policy_for_review(
+            db, document_id, version_id, actor_user_id=_user.id
         )
-
-        db.commit()
-
+        version = db.query(DocumentVersion).filter(
+            DocumentVersion.id == version_id,
+            DocumentVersion.document_id == document_id,
+        ).first()
         return {
-            "message": "Document chunks deleted successfully",
-            "document_id": document_id,
-            "deleted_chunks": deleted_count,
+            "document_id": document.id,
+            "version_id": version_id,
+            "status": document.document_status,
+            "version_status": version.processing_status if version else None,
+            "active_version_id": document.active_version_id,
+            "requires_separate_activation": True,
         }
-
-    except ValueError as error:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=404,
-            detail=str(error),
-        ) from error
-
-    except Exception as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to delete document chunks",
-        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Administrator access with confirmed MFA is required") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-# 9. Process PDF or DOCX document for RAG
-@router.post("/{document_id}/process")
-def process_document_endpoint(
-    document_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
-    ),
-):
-    """
-    Extract PDF or DOCX text, generate chunks and NVIDIA
-    embeddings, then store them in PostgreSQL.
+@router.get("/{document_id}", response_model=DocumentResponse)
+def get_document(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    document = db.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return document
 
-    Only ADMIN and RELIEF_COORDINATOR can process documents.
-    """
 
+@router.put("/{document_id}", response_model=DocumentResponse)
+def update_document(document_id: int, payload: DocumentUpdate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    document = db.query(Document).filter(Document.id == document_id).with_for_update().first()
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document.active_version_id is not None:
+        raise HTTPException(status_code=409, detail="Active policy metadata is versioned; upload a replacement version")
+    data = payload.model_dump(exclude_unset=True, exclude_none=True)
+    for key, value in data.items():
+        setattr(document, key, value)
+    db.commit()
+    db.refresh(document)
+    return document
+
+
+@router.patch("/{document_id}/metadata")
+def update_document_metadata(document_id: int, payload: DocumentMetadataUpdate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    document = db.query(Document).filter(Document.id == document_id).with_for_update().first()
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document.active_version_id is not None:
+        raise HTTPException(status_code=409, detail="Active policy metadata is immutable; upload and process a replacement version")
+    candidate = {
+        "document_name": document.document_name,
+        "document_type": document.document_type,
+        "access_level": document.access_level,
+        "issuing_authority": document.issuing_authority,
+        "description": document.description,
+        "source_url": document.source_url,
+        "publication_date": document.publication_date,
+        "effective_date": document.effective_date,
+        "expiry_date": document.expiry_date,
+        "version_label": "draft",
+        "language": document.language,
+        "authorized_roles": document.authorized_roles,
+        **(document.applicability or {}),
+    }
+    candidate.update(payload.model_dump(exclude_unset=True))
     try:
-        result = process_document(
-            db=db,
-            document_id=document_id,
-        )
-
-        db.commit()
-
-        return result
-
-    except FileNotFoundError as exc:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=404,
-            detail="Stored document file not found",
-        ) from exc
-
-    except ValueError as error:
-        db.rollback()
-
-        if str(error) == "Document not found":
-            raise HTTPException(
-                status_code=404,
-                detail="Document not found",
-            ) from error
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(error),
-        ) from error
-
+        validated = KnowledgeMetadata.model_validate(candidate)
     except Exception as exc:
-        db.rollback()
+        raise HTTPException(status_code=422, detail="Document metadata is invalid") from exc
+    document.issuing_authority = validated.issuing_authority
+    document.description = validated.description
+    document.source_url = str(validated.source_url) if validated.source_url else None
+    document.publication_date = validated.publication_date
+    document.effective_date = validated.effective_date
+    document.expiry_date = validated.expiry_date
+    document.language = validated.language
+    document.authorized_roles = validated.authorized_roles
+    document.applicability = validated.applicability_json()
+    db.commit()
+    db.refresh(document)
+    return {"document_id": document.id, "metadata": validated.model_dump(mode="json"), "document_status": document.document_status}
 
-        # Do not expose provider credentials or
-        # internal exception details to API clients.
-        raise HTTPException(
-            status_code=500,
-            detail="Document processing failed",
-        ) from exc
+
+@router.get("/{document_id}/download")
+def download_document(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    document = db.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    version = db.get(DocumentVersion, document.active_version_id) if document.active_version_id else None
+    stored_reference = version.storage_path if version else document.file_path
+    filename = safe_original_filename(version.original_filename if version else Path(document.file_path).name)
+    extension = Path(filename).suffix.lower()
+    if extension not in DOCUMENT_MEDIA_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported stored document format")
+    try:
+        content = read_document(
+            stored_reference,
+            expected_sha256=version.file_hash if version else document.sha256,
+        )
+    except DocumentStorageError as exc:
+        # Do not expose provider, bucket, key, or SDK exception details.
+        raise HTTPException(status_code=503, detail="Document storage is temporarily unavailable") from exc
+    return Response(
+        content=content,
+        media_type=DOCUMENT_MEDIA_TYPES[extension],
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
+    )
+
+
+@router.get("/{document_id}/chunks", response_model=list[DocumentChunkResponse])
+def get_document_chunks(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    if db.get(Document, document_id) is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).order_by(DocumentChunk.document_version_id, DocumentChunk.chunk_index, DocumentChunk.id).all()
+
+
+@router.post("/{document_id}/process")
+def process_latest_document_version(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    version = db.query(DocumentVersion).filter_by(document_id=document_id).order_by(DocumentVersion.version_number.desc()).first()
+    if version is None:
+        raise HTTPException(status_code=404, detail="Document version not found")
+    job = db.query(IngestionJob).filter_by(document_version_id=version.id).first()
+    if job is None:
+        raise HTTPException(status_code=409, detail="No ingestion job is associated with this version")
+    return process_document_job(job.id, db, _user)
+
+
+@router.delete("/{document_id}")
+def delete_document(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    # The endpoint is retained for API compatibility, but policy history and
+    # citations are protected by using archival rather than destructive delete.
+    return archive_document(document_id, db, _user)
+
+
+@router.delete("/{document_id}/chunks")
+def delete_document_chunks_endpoint(document_id: int, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN"))):
+    document = db.query(Document).filter(Document.id == document_id).with_for_update().first()
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document.active_version_id is not None:
+        raise HTTPException(status_code=409, detail="Active policy chunks cannot be deleted; archive the policy first")
+    if db.query(DocumentVersion.id).filter(DocumentVersion.document_id == document_id, DocumentVersion.activated_at.is_not(None)).first():
+        raise HTTPException(status_code=409, detail="Previously active policy citations are retained; document chunks cannot be purged")
+    deleted = db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).delete(synchronize_session=False)
+    db.commit()
+    return {"document_id": document_id, "deleted_chunks": deleted}

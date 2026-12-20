@@ -7,6 +7,7 @@ from typing import Any
 import streamlit as st
 
 from services.api_client import get_collection
+from components.presentation import render_record_table
 
 
 DATASETS = {
@@ -16,8 +17,17 @@ DATASETS = {
     "agent_runs": "/agent-runs/",
 }
 
+REQUEST_QUEUE_STATUSES = {
+    "SUBMITTED",
+    "PENDING",
+    "UNDER_REVIEW",
+    "PENDING_ANALYSIS",
+    "MANUAL_REVIEW",
+    "AWAITING_APPROVAL",
+}
 
-def load_dashboard_data() -> tuple[dict[str, list[dict[str, Any]] | None], dict[str, str]]:
+
+def load_dashboard_data(*, include_user_accounts: bool = False) -> tuple[dict[str, list[dict[str, Any]] | None], dict[str, str]]:
     """Load sources independently so one unavailable service does not hide other data."""
     datasets: dict[str, list[dict[str, Any]] | None] = {}
     errors: dict[str, str] = {}
@@ -26,6 +36,11 @@ def load_dashboard_data() -> tuple[dict[str, list[dict[str, Any]] | None], dict[
         datasets[name] = items
         if error:
             errors[name] = error
+    if include_user_accounts:
+        accounts, error = get_collection("/users/")
+        datasets["user_accounts"] = accounts
+        if error:
+            errors["user_accounts"] = error
     return datasets, errors
 
 
@@ -54,7 +69,8 @@ def render_count_chart(title: str, items: list[dict[str, Any]] | None, field: st
 
 
 def render_command_center(user: dict[str, Any]) -> None:
-    datasets, api_errors = load_dashboard_data()
+    is_admin = str(user.get("role", "")).upper() == "ADMIN"
+    datasets, api_errors = load_dashboard_data(include_user_accounts=is_admin)
     requests, disasters = datasets["requests"], datasets["disasters"]
     volunteers, vehicles = datasets["volunteers"], datasets["vehicles"]
     shelters, inventory, allocations = datasets["shelters"], datasets["inventory"], datasets["allocations"]
@@ -70,12 +86,18 @@ def render_command_center(user: dict[str, Any]) -> None:
     available_resources = None if inventory is None else sum(int(item.get("available_quantity", 0)) > 0 for item in inventory)
     available_shelters = None if shelters is None else sum(item.get("status") == "ACTIVE" and item.get("current_occupancy", 0) < item.get("total_capacity", 0) for item in shelters)
     kpis = [
-        ("Registered Citizens", None if datasets["citizens"] is None else len(datasets["citizens"]), "#dff2ff"),
+        (
+            "Registered Citizens",
+            count_where(datasets.get("user_accounts"), "role", {"CITIZEN"})
+            if is_admin
+            else (None if datasets["citizens"] is None else len(datasets["citizens"])),
+            "#dff2ff",
+        ),
         ("Active Disasters", count_where(disasters, "status", {"ACTIVE"}), "#fff0e4"),
         ("Relief Requests", None if requests is None else len(requests), "#edf4ff"),
-        ("Pending Requests", count_where(requests, "status", {"PENDING"}), "#fff6d7"),
+        ("Pending Requests", count_where(requests, "status", REQUEST_QUEUE_STATUSES), "#fff6d7"),
         ("High-priority Requests", count_where(requests, "priority", {"HIGH", "CRITICAL"}), "#fee2e2"),
-        ("Available Volunteers", count_where(volunteers, "availability_status", {"AVAILABLE"}), "#e4f8e6"),
+        ("Volunteers marked available", count_where(volunteers, "availability_status", {"AVAILABLE"}), "#e4f8e6"),
         ("Available Vehicles", count_where(vehicles, "availability_status", {"AVAILABLE"}), "#e2f9f8"),
         ("Available Shelters", available_shelters, "#e4f8e6"),
         ("Available Resources", available_resources, "#f0e8ff"),
@@ -101,17 +123,17 @@ def render_command_center(user: dict[str, Any]) -> None:
         st.subheader("Shelter Occupancy")
         if shelters is None: st.info("Shelter data is unavailable.")
         elif not shelters: st.info("No shelters are registered.")
-        else: st.dataframe([{"Shelter": s["name"], "Occupied": s["current_occupancy"], "Capacity": s["total_capacity"], "Status": s["status"]} for s in shelters], hide_index=True, use_container_width=True)
+        else: st.dataframe([{"Shelter": s["name"], "Occupied": s["current_occupancy"], "Capacity": s["total_capacity"], "Status": s["status"]} for s in shelters], hide_index=True, width="stretch")
     with lower_right:
         st.subheader("Resource Availability")
         if inventory is None: st.info("Inventory data is unavailable.")
         elif not inventory: st.info("No inventory records are available.")
-        else: st.dataframe([{"Inventory ID": i["id"], "Available": i["available_quantity"], "Reserved": i["reserved_quantity"]} for i in inventory], hide_index=True, use_container_width=True)
+        else: st.dataframe([{"Resource": i.get("resource_name", "Resource"), "Available": i["available_quantity"], "Reserved": i["reserved_quantity"]} for i in inventory], hide_index=True, width="stretch")
     st.subheader("Recent Operational Activity")
     agent_runs = datasets["agent_runs"]
     if agent_runs is None: st.info("Agent execution data is unavailable.")
     elif not agent_runs: st.info("No agent executions have been recorded.")
-    else: st.dataframe(agent_runs[:10], hide_index=True, use_container_width=True)
+    else: render_record_table(agent_runs[:10])
     if api_errors:
         with st.expander("API access details"):
             for name, error in api_errors.items(): st.caption(f"{name.replace('_', ' ').title()}: {error}")

@@ -1,213 +1,173 @@
-
+"""Read-only resource recommendations backed by Batch 7 matching rules."""
 from typing import TypedDict
+import re
 
 from langgraph.graph import StateGraph, START, END
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.models import (
-    ReliefRequest,
-    Resource,
-    Inventory,
-)
-from app.schemas.resource_agent import (
-    ResourceRecommendation,
-    ResourceAgentResult,
-)
+from app.models.models import ReliefRequest
+from app.schemas.resource_agent import ResourceRecommendation, ResourceAgentResult
+from app.services.relief_operations import match_resources
+from app.core.safe_tracing import traced
+
+
+_FOOD_PACKET_UNIT = re.compile(r"^\s*(\d+)\s+food\s+packets?\s*$", re.IGNORECASE)
+
+
+def persisted_requirement_unit(request: ReliefRequest, category: str, quantity: int) -> str | None:
+    """Return a unit only when a persisted, same-quantity structured note states it."""
+    if category.strip().upper() != "FOOD":
+        return None
+    for item in request.urgent_requirements or []:
+        if not isinstance(item, str):
+            continue
+        match = _FOOD_PACKET_UNIT.fullmatch(item)
+        if match and int(match.group(1)) == quantity:
+            return "packets"
+    return None
 
 
 class ResourceAgentState(TypedDict, total=False):
     request_id: int
-    people_count: int
-    assistance_required: list[str]
-    missing_information: list[str]
+    requested_quantities: dict[int, int]
+    request: ReliefRequest
+    recommendations: list[dict]
     result: ResourceAgentResult
 
 
 def build_resource_graph(db: Session):
-    """
-    Build the read-only Resource Agent LangGraph.
-
-    Inventory is inspected, never allocated or modified.
-    """
-
     def load_request(state: ResourceAgentState) -> dict:
         request_id = state["request_id"]
-
-        if request_id <= 0:
+        if type(request_id) is not int or request_id <= 0:
             raise ValueError("request_id must be positive")
-
         request = db.get(ReliefRequest, request_id)
-
         if request is None:
-            raise ValueError(
-                f"Relief request {request_id} not found"
-            )
-
-        if request.people_count is None or request.people_count <= 0:
-            raise ValueError(
-                "Relief request must have a positive people_count"
-            )
-
-        assistance = request.assistance_type
-
-        # Older citizen forms stored one category as a string.
-        if isinstance(assistance, str):
-            assistance = [assistance]
-
-        # The existing application stores assistance as JSON.
-        # Validate its structure instead of guessing categories.
-        if not isinstance(assistance, list):
-            raise ValueError(
-                "assistance_type must be a list of strings"
-            )
-
-        if any(
-            not isinstance(item, str)
-            for item in assistance
+            raise ValueError("Relief request not found")
+        if type(request.people_count) is not int or request.people_count <= 0:
+            raise ValueError("Relief request must have a positive people_count")
+        if not isinstance(request.assistance_type, list) or any(
+            not isinstance(value, str) or not value.strip()
+            for value in request.assistance_type
         ):
-            raise ValueError(
-                "assistance_type must contain only strings"
-            )
+            raise ValueError("Relief request assistance_type must be a list of non-empty strings")
+        return {"request": request}
 
-        categories = list(dict.fromkeys(
-            item.strip().upper()
-            for item in assistance
-            if item.strip()
-        ))
+    def query_authoritative_matches(state: ResourceAgentState) -> dict:
+        # Reuse the same offer, NGO, lifecycle, geography, expiry, stock,
+        # vehicle commitment and responder eligibility rules as Batch 7.
+        result = match_resources(db, state["request"], limit=100)
+        return {"recommendations": result["candidates"], "matching_result": result}
 
-        missing = []
-
-        if not categories:
-            missing.append("assistance_type")
-
-        # No explicit item quantities are stored in the
-        # current ReliefRequest model.
-        if categories:
-            missing.append("requested_quantities")
-
-        return {
-            "people_count": request.people_count,
-            "assistance_required": categories,
-            "missing_information": missing,
-        }
-
-    def match_resources(state: ResourceAgentState) -> dict:
-        categories = state["assistance_required"]
-        missing = list(state["missing_information"])
-
+    def prepare_result(state: ResourceAgentState) -> dict:
+        request = state["request"]
+        raw = state.get("matching_result", {})
+        candidates = state.get("recommendations", [])
+        quantities = state.get("requested_quantities", {})
+        inventory = [item for item in candidates if item.get("kind") == "INVENTORY"]
         recommendations = []
-        matched_categories = set()
-
-        if categories:
-            # Match exact normalized resource categories.
-            # Do not invent mappings between assistance types
-            # and resource categories.
-            inventory_rows = (
-                db.query(Inventory, Resource)
-                .join(
-                    Resource,
-                    Inventory.resource_id == Resource.id,
-                )
-                .filter(
-                    func.upper(
-                        func.trim(Resource.category)
-                    ).in_(categories)
-                )
-                .order_by(
-                    Resource.category.asc(),
-                    Resource.resource_name.asc(),
-                    Inventory.organization_id.asc(),
-                    Inventory.id.asc(),
-                )
-                .all()
+        matched = set()
+        for item in inventory:
+            inv_id = item.get("inventory_id")
+            requested = quantities.get(inv_id) if isinstance(quantities, dict) else None
+            available = int(item.get("available_quantity", 0))
+            shortage = max(0, requested - available) if type(requested) is int else None
+            matched.add(inv_id)
+            recommendations.append(ResourceRecommendation(
+                resource_id=item["resource_id"], resource_name=item["resource"],
+                category=str(item.get("category", item["resource"])).upper(), unit=item["unit"],
+                organization_id=item["organization_id"], inventory_id=inv_id,
+                offer_id=item.get("offer_id"), available_quantity=available,
+                reserved_quantity=int(item.get("reserved_quantity", 0)),
+                dispatched_quantity=int(item.get("dispatched_quantity", 0)),
+                damaged_quantity=int(item.get("damaged_quantity", 0)),
+                requested_quantity=requested, shortage_quantity=shortage,
+                can_fulfill=(requested <= available if type(requested) is int else None),
+                reason="; ".join(item.get("reasons", [])) or "Eligible disaster-specific offer",
+                limitations=item.get("limitations", []),
+                availability_checked_at=item.get("availability_checked_at"),
+            ))
+        missing = []
+        shortages = list(raw.get("shortages", []))
+        if not quantities:
+            missing.append("requested_quantities")
+        if not inventory:
+            missing.append("eligible_disaster_resource_offers")
+        # A requested consumable category with no eligible disaster offer is
+        # an explicit shortage signal, even when the citizen did not quantify
+        # the amount. Do not infer a requested quantity or invent stock.
+        categories = {
+            str(value).strip().upper()
+            for value in (request.assistance_type if isinstance(request.assistance_type, list)
+                          else [request.assistance_type])
+            if value
+        }
+        non_inventory_categories = {
+            "SHELTER", "TEMPORARY_SHELTER", "EMERGENCY_RESCUE", "RESCUE",
+            "EVACUATION", "TRANSPORT", "TRANSPORTATION", "VOLUNTEER",
+        }
+        offered_categories = {item.category.strip().upper() for item in recommendations}
+        requirements_by_category = {
+            str(name).strip().upper(): quantity
+            for name, quantity in (request.resource_requirements or {}).items()
+            if isinstance(name, str) and type(quantity) is int and quantity > 0
+        }
+        for category in sorted(categories - non_inventory_categories):
+            matching = any(
+                category == offered or
+                (category in {"WATER", "DRINKING_WATER"} and offered in {"WATER", "DRINKING_WATER"})
+                for offered in offered_categories
             )
-
-            for inventory, resource in inventory_rows:
-                category = resource.category.strip().upper()
-                matched_categories.add(category)
-
-                available = inventory.available_quantity
-                reserved = inventory.reserved_quantity
-
-                if available > 0:
-                    reason = (
-                        "Matching inventory is reported as "
-                        "available. Exact fulfillment cannot "
-                        "be determined without requested "
-                        "quantity."
-                    )
-                else:
-                    reason = (
-                        "No available stock is reported for "
-                        "this inventory record."
-                    )
-
-                recommendations.append(
-                    ResourceRecommendation(
-                        resource_id=resource.id,
-                        resource_name=resource.resource_name,
-                        category=category,
-                        unit=resource.unit,
-                        organization_id=inventory.organization_id,
-                        inventory_id=inventory.id,
-                        available_quantity=available,
-                        reserved_quantity=reserved,
-                        requested_quantity=None,
-                        shortage_quantity=None,
-                        can_fulfill=None,
-                        reason=reason,
-                    )
-                )
-
-        # Categories without matching inventory are reported
-        # explicitly. This does not prove that no supplies
-        # exist outside the recorded inventory.
-        for category in categories:
-            if category not in matched_categories:
-                missing.append(
-                    f"inventory_for_{category.lower()}"
-                )
-
-        result = ResourceAgentResult(
-            request_id=state["request_id"],
-            people_count=state["people_count"],
-            assistance_required=categories,
-            recommended_resources=recommendations,
-            missing_information=missing,
-            insufficient_resources=None,
+            if not matching:
+                requested_quantity = requirements_by_category.get(category)
+                unit = (persisted_requirement_unit(request, category, requested_quantity)
+                        if requested_quantity is not None else None)
+                missing.append(f"inventory_for_{category.lower()}")
+                shortages.append({
+                    "category": category,
+                    "status": "UNAVAILABLE",
+                    "available_quantity": 0,
+                    "requested_quantity": requested_quantity,
+                    "shortage_quantity": requested_quantity,
+                    "unit": unit,
+                    "reason": "No eligible, active, area-matched disaster inventory offer was found.",
+                })
+        for inv_id in quantities if isinstance(quantities, dict) else []:
+            if inv_id not in matched:
+                missing.append(f"inventory_{inv_id}_not_an_eligible_offer")
+        insufficient = any(
+            type(item.get("shortage")) in (int, float) and item["shortage"] > 0
+            for item in shortages if isinstance(item, dict)
+        ) or any(item.shortage_quantity for item in recommendations) or bool(
+            any(item.get("status") == "UNAVAILABLE" for item in shortages if isinstance(item, dict))
         )
-
+        result = ResourceAgentResult(
+            request_id=request.id, people_count=request.people_count,
+            assistance_required=[str(x).upper() for x in (request.assistance_type if isinstance(request.assistance_type, list) else [request.assistance_type]) if x],
+            recommended_resources=recommendations, missing_information=missing,
+            insufficient_resources=insufficient,
+            shortages=shortages,
+            vehicle_candidates=[item for item in candidates if item.get("kind") == "VEHICLE"],
+            ngo_candidates=[item for item in candidates if item.get("kind") in {"NGO_VOLUNTEER_CAPACITY", "INVENTORY"}],
+        )
         return {"result": result}
 
     graph = StateGraph(ResourceAgentState)
-
     graph.add_node("load_request", load_request)
-    graph.add_node("match_resources", match_resources)
-
+    graph.add_node("query_authoritative_matches", query_authoritative_matches)
+    graph.add_node("prepare_result", prepare_result)
     graph.add_edge(START, "load_request")
-    graph.add_edge("load_request", "match_resources")
-    graph.add_edge("match_resources", END)
-
+    graph.add_edge("load_request", "query_authoritative_matches")
+    graph.add_edge("query_authoritative_matches", "prepare_result")
+    graph.add_edge("prepare_result", END)
     return graph.compile()
 
 
-def analyze_resource_request(
-    db: Session,
-    request_id: int,
-) -> ResourceAgentResult:
-    """
-    Analyze recorded resource availability for a request.
-
-    Does not allocate, reserve, or update inventory.
-    """
-
-    graph = build_resource_graph(db)
-
-    final_state = graph.invoke({
-        "request_id": request_id,
-    })
-
-    return ResourceAgentResult.model_validate(
-        final_state["result"]
-    )
+@traced("agent.resource")
+def analyze_resource_request(db: Session, request_id: int, requested_quantities: dict[int, int] | None = None) -> ResourceAgentResult:
+    if requested_quantities is not None and any(
+        type(key) is not int or key <= 0 or type(value) is not int or value <= 0
+        for key, value in requested_quantities.items()
+    ):
+        raise ValueError("Requested inventory quantities must be positive integers")
+    state = build_resource_graph(db).invoke({"request_id": request_id, "requested_quantities": requested_quantities or {}})
+    return ResourceAgentResult.model_validate(state["result"])

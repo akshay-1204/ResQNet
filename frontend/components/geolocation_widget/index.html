@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+body {font: 14px system-ui,sans-serif; color: #102447; margin: 4px;}
+button {background: #fff; color: #102447; border: 1px solid #537496; border-radius: 8px; padding: 9px 14px; cursor: pointer;}
+button:hover {background: #dbeeff;} button:focus-visible {outline: 3px solid #f28b19; outline-offset: 2px;}
+p {margin: 8px 0;} label {display:none; margin:8px 0;}
+</style></head><body>
+<button id="locate" type="button">Use my current location</button>
+<p id="status" role="status" aria-live="polite">Location is requested only when you press the button.</p>
+<label id="confirm-wrap"><input id="confirm" type="checkbox"> I confirm this is the actual incident location.</label>
+<button id="submit" type="button" style="display:none">Use confirmed incident location</button>
+<button id="clear" type="button" style="display:none">Clear location</button>
+<script>
+const send = (type, data = {}) => window.parent.postMessage({isStreamlitMessage: true, type, ...data}, "*");
+const status = document.getElementById("status");
+const button = document.getElementById("locate");
+const confirmBox = document.getElementById("confirm");
+const confirmWrap = document.getElementById("confirm-wrap");
+const submit = document.getElementById("submit");
+const clear = document.getElementById("clear");
+let candidate = null;
+let activeCaptureId = null;
+const resizeFrame = () => send("streamlit:setFrameHeight", {height: Math.ceil(document.body.scrollHeight) + 12});
+const newCaptureId = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+send("streamlit:componentReady", {apiVersion: 1});
+send("streamlit:setFrameHeight", {height: 90});
+button.addEventListener("click", () => {
+  if (!navigator.geolocation) { status.textContent = "Location is unavailable. Provide the incident address instead."; return; }
+  // A new reading must never inherit consent for an older candidate. Clear
+  // the parent component value before making another location request so a
+  // form submit during acquisition cannot reuse a previously confirmed point.
+  activeCaptureId = newCaptureId();
+  candidate = null; confirmBox.checked = false;
+  confirmWrap.style.display = "none"; submit.style.display = "none"; clear.style.display = "none";
+  send("streamlit:setComponentValue", {value: {status: "ACQUIRING", capture_id: activeCaptureId}});
+  button.disabled = true; status.textContent = "Requesting location permission...";
+  navigator.geolocation.getCurrentPosition(
+    position => {
+      button.disabled = false;
+      candidate = {latitude: position.coords.latitude, longitude: position.coords.longitude,
+        accuracy_m: position.coords.accuracy, captured_at: new Date(position.timestamp).toISOString(),
+        source: "BROWSER_GPS", capture_id: activeCaptureId};
+      status.textContent = `Location received (accuracy ±${Math.round(candidate.accuracy_m)} m). Confirm it is the actual incident location, or use the address-only option.`;
+      confirmWrap.style.display = "block"; submit.style.display = "inline-block"; clear.style.display = "inline-block";
+      requestAnimationFrame(resizeFrame);
+    },
+    error => {
+      button.disabled = false;
+      const safeMessages = {
+        1: "Location permission was denied. Allow location for this site to use GPS, or use the address for authorized review.",
+        2: "Device location is unavailable. Check device location services or use the address for authorized review.",
+        3: "Location request timed out. Try again, or use the address for authorized review.",
+      };
+      status.textContent = safeMessages[error?.code] || "Location could not be obtained. Try again or use the address for authorized review.";
+      send("streamlit:setComponentValue", {value: {status: "UNAVAILABLE", capture_id: activeCaptureId}});
+      requestAnimationFrame(resizeFrame);
+    },
+    {enableHighAccuracy: false, timeout: 15000, maximumAge: 0}
+  );
+});
+submit.addEventListener("click", () => {
+  if (!candidate || !confirmBox.checked) { status.textContent = "Confirm that these coordinates are the incident location."; return; }
+  send("streamlit:setComponentValue", {value: {...candidate, incident_confirmed: true}});
+  status.textContent = "Incident location confirmed for this submission. It will not be tracked continuously.";
+});
+clear.addEventListener("click", () => {
+  candidate = null; confirmBox.checked = false; confirmWrap.style.display = "none";
+  submit.style.display = "none"; clear.style.display = "none"; status.textContent = "Location cleared.";
+  send("streamlit:setComponentValue", {value: {status: "CLEARED", capture_id: activeCaptureId}});
+  requestAnimationFrame(resizeFrame);
+});
+</script></body></html>

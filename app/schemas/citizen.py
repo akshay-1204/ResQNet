@@ -16,6 +16,7 @@ class CitizenUpdate(BaseModel):
 
 class CitizenResponse(BaseModel):
     id: int
+    public_reference_id: str | None = None
     user_id: int
     address: str | None = None
     location: str

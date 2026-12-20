@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Any
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import BaseModel, Field, ConfigDict, model_validator, computed_field
 
 
 class ApprovalRequestCreate(BaseModel):
@@ -27,11 +27,17 @@ class ApprovalRequestCreate(BaseModel):
             "allocation_details",
         }
 
-        if set(plan.keys()) != required_fields:
+        optional_fields = {"proposal_reference", "proposal_version", "review_snapshot"}
+        if not required_fields.issubset(plan) or not set(plan).issubset(required_fields | optional_fields):
             raise ValueError(
-                "Allocation plan must contain exactly "
-                "shelter_id, volunteer_id, and allocation_details"
+                "Allocation plan contains missing or unsupported fields"
             )
+        if "proposal_reference" in plan and (not isinstance(plan["proposal_reference"], str) or len(plan["proposal_reference"]) > 100):
+            raise ValueError("proposal_reference must be a bounded string")
+        if "proposal_version" in plan and (type(plan["proposal_version"]) is not int or plan["proposal_version"] <= 0):
+            raise ValueError("proposal_version must be a positive integer")
+        if "review_snapshot" in plan and not isinstance(plan["review_snapshot"], dict):
+            raise ValueError("review_snapshot must be an object")
 
         for field in ("shelter_id", "volunteer_id"):
             value = plan[field]
@@ -62,7 +68,7 @@ class ApprovalRequestCreate(BaseModel):
             if key == "vehicle_id":
                 if type(value) is not int or value <= 0:
                     raise ValueError("vehicle_id must be a positive integer")
-            elif key != "inventory_reservations" and not isinstance(value, str):
+            elif key not in {"inventory_reservations", "cargo_weight_kg"} and not isinstance(value, str):
                 raise ValueError(
                     "Non-inventory allocation details must be text; "
                     "resource quantities require inventory_reservations"
@@ -116,8 +122,17 @@ class ApprovalRequestCreate(BaseModel):
         return self
 
 class ApprovalDecisionUpdate(BaseModel):
-    decision: str = Field(pattern="^(APPROVED|REJECTED)$")
-    remarks: str | None = None
+    decision: str = Field(pattern="^(APPROVED|REJECTED|REQUEST_REVISION)$")
+    remarks: str | None = Field(default=None, max_length=4000)
+    location_uncertainty_acknowledged: bool = False
+
+    @model_validator(mode="after")
+    def require_review_reason(self):
+        if self.remarks is not None:
+            self.remarks = self.remarks.strip()
+        if self.decision in {"REJECTED", "REQUEST_REVISION"} and not self.remarks:
+            raise ValueError("A written reason is required for rejection or revision")
+        return self
 
 
 class ApprovalRequestResponse(BaseModel):
@@ -133,3 +148,9 @@ class ApprovalRequestResponse(BaseModel):
     decided_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field
+    @property
+    def proposal_version(self) -> int:
+        """The immutable approval row ID binds a specific reviewed version."""
+        return self.id

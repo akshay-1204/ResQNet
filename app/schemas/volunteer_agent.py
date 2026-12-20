@@ -25,6 +25,13 @@ class VolunteerRecommendation(BaseModel):
     )
 
     reason: str
+    public_reference_id: str | None = None
+    available_capacity: int = Field(default=0, ge=0)
+    distance_km: float | None = Field(default=None, ge=0)
+    location_uncertain: bool = True
+    active_assignments: int = Field(default=0, ge=0)
+    reasons: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
 

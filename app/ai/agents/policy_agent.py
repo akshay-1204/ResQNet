@@ -10,6 +10,7 @@ from app.schemas.policy_agent import (
     PolicyAgentResult,
     PolicySource,
 )
+from app.core.safe_tracing import traced
 
 
 class PolicyAgentState(TypedDict, total=False):
@@ -34,7 +35,7 @@ def build_policy_graph(db: Session):
 
     def validate_request(state: PolicyAgentState) -> dict:
         request_id = state["request_id"]
-        document_id = state["document_id"]
+        document_id = state.get("document_id")
         question = state["question"]
         top_k = state["top_k"]
         current_user = state["current_user"]
@@ -46,11 +47,7 @@ def build_policy_graph(db: Session):
         ):
             raise ValueError("request_id must be positive")
 
-        if (
-            not isinstance(document_id, int)
-            or isinstance(document_id, bool)
-            or document_id <= 0
-        ):
+        if document_id is not None and (not isinstance(document_id, int) or isinstance(document_id, bool) or document_id <= 0):
             raise ValueError("document_id must be positive")
 
         if not isinstance(question, str):
@@ -102,8 +99,9 @@ def build_policy_graph(db: Session):
         """
         Reuse existing NVIDIA RAG implementation.
 
-        A specific document_id is required to prevent
-        unrestricted searching across all documents.
+        Shared retrieval enforces active-version and role
+        authorization before ranking, whether scoped to one
+        selected document or searching applicable active policy.
         """
 
         rag_result = generate_rag_answer(
@@ -111,14 +109,17 @@ def build_policy_graph(db: Session):
             question=state["question"],
             current_user=state["current_user"],
             top_k=state["top_k"],
-            document_id=state["document_id"],
+            document_id=state.get("document_id"),
+            # Retrieval derives disaster, assistance category and location
+            # from this persisted request; the caller cannot spoof context.
+            relief_request_id=state["request_id"],
         )
 
         sources = rag_result["sources"]
 
         # Fail closed if an unexpected source is returned.
         for source in sources:
-            if source["document_id"] != state["document_id"]:
+            if state.get("document_id") is not None and source["document_id"] != state["document_id"]:
                 raise ValueError(
                     "RAG returned a source from another document"
                 )
@@ -142,7 +143,7 @@ def build_policy_graph(db: Session):
 
         result = PolicyAgentResult(
             request_id=state["request_id"],
-            document_id=state["document_id"],
+            document_id=state.get("document_id"),
             question=state["question"],
             answer=state["answer"],
             sources=sources,
@@ -178,10 +179,11 @@ def build_policy_graph(db: Session):
     return graph.compile()
 
 
+@traced("agent.policy")
 def analyze_policy_request(
     db: Session,
     request_id: int,
-    document_id: int,
+    document_id: int | None,
     question: str,
     current_user: User,
     top_k: int = 5,

@@ -5,18 +5,15 @@ import streamlit as st
 
 from components.top_navigation import render_top_navigation
 from services.api_client import get_collection, request_api
+from components.page_access import require_page_user
 
 st.set_page_config(page_title="Shelter Management | ResQNet", page_icon="🏠", layout="wide")
 css = Path(__file__).resolve().parents[1] / "styles" / "dashboard.css"
 if css.exists():
     st.markdown(f"<style>{css.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
-render_top_navigation()
-
-user = st.session_state.get("user") or {}
+user = require_page_user({"CITIZEN", "RELIEF_COORDINATOR", "ADMIN", "SHELTER_MANAGER"}, portal_hint="Citizen")
 role = str(user.get("role", "")).upper()
-if not st.session_state.get("token") or role not in {"CITIZEN", "RELIEF_COORDINATOR", "ADMIN", "SHELTER_MANAGER"}:
-    st.error("Sign in with an authorized ResQNet account to view shelters.")
-    st.stop()
+render_top_navigation()
 
 shelters, error = get_collection("/shelters/")
 st.title("Shelter Management Center")
@@ -47,12 +44,14 @@ with directory_tab:
             if capacity_filter == "Near full" and not (free > 0 and item["current_occupancy"] / item["total_capacity"] >= 0.8): continue
             if capacity_filter == "Full" and free > 0: continue
             if capacity_filter == "Inactive" and item["status"] == "ACTIVE": continue
-            visible.append({"ID": item["id"], "Name": item["name"], "Address": item["address"], "Status": item["status"], "Capacity": item["total_capacity"], "Occupied": item["current_occupancy"], "Available": free})
-        if visible: st.dataframe(visible, use_container_width=True, hide_index=True)
+            visible.append({"Name": item["name"], "Address": item["address"], "Status": item["status"], "Capacity": item["total_capacity"], "Occupied": item["current_occupancy"], "Available": free})
+        if visible: st.dataframe(visible, width="stretch", hide_index=True)
         else: st.info("No shelters match the selected filters.")
 with map_tab:
     if error:
         st.warning(error)
+    elif st.session_state.get("low_bandwidth"):
+        st.info("Low-bandwidth mode is on. Shelter map tiles are hidden; use the directory to review current capacity.")
     else:
         located = [item for item in (shelters or []) if item.get("latitude") is not None and item.get("longitude") is not None]
         if located:

@@ -1,0 +1,13 @@
+[server]
+address = "127.0.0.1"
+port = 18501
+headless = true
+[client]
+toolbarMode = "minimal"
+[theme]
+base = "light"
+primaryColor = "#147d79"
+backgroundColor = "#f7faf9"
+secondaryBackgroundColor = "#f0f5f3"
+textColor = "#163047"
+font = "sans serif"

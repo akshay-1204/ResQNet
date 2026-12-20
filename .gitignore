@@ -1,4 +1,4 @@
-# Python
+﻿# Python
 __pycache__/
 *.py[cod]
 *.pyo
@@ -21,7 +21,7 @@ env/
 *.key
 *.p12
 *.pfx
-<owner-private-token-file>
+credentials.json
 secrets.json
 **/.streamlit/secrets.toml
 
@@ -55,6 +55,8 @@ build/
 
 # Runtime uploads
 uploads/
+docs/policy_sources/pending_review/*.pdf
+docs/policy_sources/pending_review/*.docx
 
 # Local API notes
 API'S_DATA.TXT
@@ -70,3 +72,9 @@ tests/sample.pdf
 *.sql
 *.sql.gz
 *.bak
+
+# Restricted local database and migration backups
+batch1_backups_*/
+.test-databases.json
+.local-secrets/
+.resqnet_qa_*.py

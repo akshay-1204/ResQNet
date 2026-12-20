@@ -1,5 +1,19 @@
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Load the single project-root environment file before route imports initialize
+# database, JWT, SMTP, and provider clients. Manual-acceptance harness settings
+# are never required for ordinary application startup.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+
+# Disable implicit payload tracing before importing route graphs. ResQNet uses
+# only its explicit allowlisted operational spans when tracing is enabled.
+from app.core.safe_tracing import disable_automatic_tracing
+disable_automatic_tracing()
 
 from app.api.routes.users import router as users_router
 from app.api.routes.organizations import router as organizations_router
@@ -20,12 +34,27 @@ from app.api.routes.rag import router as rag_router
 from app.api.routes.location import router as location_router
 from app.api.routes.supervisor import router as supervisor_router
 from app.api.routes.notifications import router as notifications_router
+from app.api.routes.auth import router as auth_router
+from app.api.routes.identity import router as identity_router
+from app.api.routes.emergency_reports import router as emergency_reports_router
+from app.api.routes.chatbot import router as chatbot_router
 
 app = FastAPI(
     title="ResQNet",
     description="AI-Powered Disaster Relief & Resource Coordination System",
     version="1.0.0"
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def privacy_safe_validation_error(_request, exc: RequestValidationError):
+    # Pydantic's default 422 response includes submitted values, which could
+    # echo identity numbers, OTPs, or secrets rejected by a strict schema.
+    safe_errors = [
+        {"loc": error.get("loc", ()), "msg": error.get("msg", "Invalid value"), "type": error.get("type", "value_error")}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": safe_errors})
 
 
 # Existing API routers
@@ -51,6 +80,10 @@ app.include_router(rag_router)
 app.include_router(location_router)
 app.include_router(supervisor_router)
 app.include_router(notifications_router)
+app.include_router(auth_router)
+app.include_router(identity_router)
+app.include_router(emergency_reports_router)
+app.include_router(chatbot_router)
 
 @app.get("/")
 def home():

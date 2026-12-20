@@ -1,43 +1,50 @@
-"""Navigation mirrors backend roles; FastAPI remains the source of enforcement."""
-
+"""Shared authenticated header with server-confirmed account identity."""
 from pathlib import Path
+from html import escape
 
 import streamlit as st
 
 
-def render_top_navigation() -> None:
+def _brand_markup(role: str, user: dict) -> str:
+    """Build the small brand header without trusting profile/API text as HTML."""
+    label = escape(str(role).replace("_", " ").title())
+    name = escape(str(user.get("full_name") or "Account"))
+    reference = escape(str(user.get("public_reference_id") or "Reference unavailable"))
+    return f"<div class='rq-brand'>🛟 ResQ<span>Net</span><small>{label} · {name} · {reference}</small></div>"
+
+
+def render_top_navigation(*, verify_backend: bool = True, show_logout: bool = True) -> None:
     style_path = Path(__file__).resolve().parents[1] / "styles" / "dashboard.css"
     if style_path.exists():
         st.markdown(f"<style>{style_path.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
-    if not st.session_state.get("token"):
+    if not (st.session_state.get("access_token") or st.session_state.get("token")):
         return
-    role = str((st.session_state.get("user") or {}).get("role", "")).upper()
-    staff = role in {"ADMIN", "RELIEF_COORDINATOR"}
-    links = [("Home", "app.py")]
-    if role in {"CITIZEN", "ADMIN", "RELIEF_COORDINATOR"}:
-        links.append(("Disasters", "pages/08_Disaster_Relief_Map.py"))
-    if role == "CITIZEN":
-        links.extend([("My Requests", "pages/01_Relief_Requests.py"), ("Shelters", "pages/02_Shelter_Management.py")])
-    elif role == "VOLUNTEER":
-        links.append(("Volunteer Profile", "pages/03_Volunteer_Management.py"))
-    elif role == "SHELTER_MANAGER":
-        links.append(("Shelters", "pages/02_Shelter_Management.py"))
-    elif staff:
-        links.extend([
-            ("Requests", "pages/01_Relief_Requests.py"), ("Shelters", "pages/02_Shelter_Management.py"),
-            ("Volunteers", "pages/03_Volunteer_Management.py"), ("Resources", "pages/04_Resource_Management.py"),
-            ("Allocations", "pages/07_Allocation_Tracking.py"), ("Approvals", "pages/06_Human_Approvals.py"),
-            ("AI Supervisor", "pages/05_AI_Supervisor.py"),
-            ("Documents & RAG", "pages/10_Documents_RAG.py"),
-        ])
-    if role == "ADMIN":
-        links.insert(1, ("Administration", "pages/09_Admin_Management.py"))
-    st.markdown("#### ResQNet Navigation")
-    for column, (label, target) in zip(st.columns(min(5, len(links))), links[:5]):
-        with column:
-            st.page_link(target, label=label, use_container_width=True)
-    if len(links) > 5:
-        with st.popover("More"):
-            for label, target in links[5:]:
-                st.page_link(target, label=label)
-    st.divider()
+    if verify_backend:
+        from services.api_client import request_api
+        profile, error = request_api("GET", "/users/me")
+        if error or not isinstance(profile, dict):
+            st.error("Your session is no longer valid. Return to the ResQNet home page and sign in again.")
+            st.stop()
+        st.session_state["user"] = profile
+    user = st.session_state.get("user") or {}
+    role = str(user.get("role", "")).upper()
+    role = "NGO" if role == "ORGANIZATION" else role
+    if role not in {"CITIZEN", "VOLUNTEER", "NGO", "ADMIN", "RELIEF_COORDINATOR"}:
+        st.error("This account has no configured portal access.")
+        st.stop()
+    st.markdown(_brand_markup(role, user), unsafe_allow_html=True)
+    if show_logout and st.sidebar.button("Sign out", key="global_sign_out", width="stretch"):
+        import requests
+        from components.auth_navigation import return_to_portal_sign_in
+        from services.api_client import API_BASE, clear_private_session
+        token = st.session_state.get("access_token") or st.session_state.get("token")
+        if token:
+            try:
+                requests.post(f"{API_BASE}/auth/logout", headers={"Authorization": f"Bearer {token}"}, timeout=6)
+            except requests.RequestException:
+                pass
+        clear_private_session()
+        portal = {"CITIZEN": "Citizen", "VOLUNTEER": "Volunteer", "NGO": "NGO", "ADMIN": "Administrator"}.get(role)
+        if portal:
+            return_to_portal_sign_in(st.session_state, portal)
+        st.rerun()

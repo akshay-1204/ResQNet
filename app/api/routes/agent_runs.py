@@ -99,7 +99,7 @@ def complete_agent_run_record(
 def get_all_agent_runs(
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
+        require_roles("ADMIN")
     )
 ):
     return db.query(AgentRun).order_by(
@@ -116,7 +116,7 @@ def get_agent_runs_by_workflow(
     workflow_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
+        require_roles("ADMIN")
     )
 ):
     runs = db.query(AgentRun).filter(
@@ -137,7 +137,7 @@ def get_agent_run(
     agent_run_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
+        require_roles("ADMIN")
     )
 ):
     agent_run = db.query(AgentRun).filter(
@@ -161,7 +161,7 @@ def get_agent_run_status(
     agent_run_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles("ADMIN", "RELIEF_COORDINATOR")
+        require_roles("ADMIN")
     )
 ):
     agent_run = db.query(AgentRun).filter(

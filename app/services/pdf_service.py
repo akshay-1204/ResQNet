@@ -3,7 +3,7 @@ from pathlib import Path
 import pymupdf
 
 
-def extract_text_from_pdf(file_path: str) -> list[dict]:
+def extract_text_from_pdf(file_path: str | bytes) -> list[dict]:
     """
     Extract text from a PDF page by page.
 
@@ -16,17 +16,17 @@ def extract_text_from_pdf(file_path: str) -> list[dict]:
         ]
     """
 
-    pdf_path = Path(file_path)
+    pdf_bytes = file_path if isinstance(file_path, bytes) else None
+    pdf_path = None if pdf_bytes is not None else Path(file_path)
 
-    if not pdf_path.is_file():
-        raise FileNotFoundError(
-            f"PDF file not found: {file_path}"
-        )
+    if pdf_path is not None and not pdf_path.is_file():
+        raise FileNotFoundError("PDF file not found")
 
     extracted_pages = []
 
     try:
-        with pymupdf.open(str(pdf_path)) as document:
+        document_source = pymupdf.open(stream=pdf_bytes, filetype="pdf") if pdf_bytes is not None else pymupdf.open(str(pdf_path))
+        with document_source as document:
 
             if not document.is_pdf:
                 raise ValueError("The uploaded file is not a PDF.")

@@ -23,6 +23,7 @@ class DocumentResponse(BaseModel):
     document_name: str
     document_type: str
     access_level: str
+    document_status: str
     uploaded_by: int
     created_at: datetime | None = None
 
