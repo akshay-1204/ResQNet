@@ -44,6 +44,9 @@ def test_failed_email_can_be_retried_without_resending_success(status_context, m
 
 
 def test_smtp_refused_recipient_is_not_reported_as_sent(monkeypatch):
+    # CI captures notifications by default; this test explicitly exercises the
+    # SMTP refusal path with its mocked SMTP transport.
+    monkeypatch.setenv("RESQNET_EMAIL_TRANSPORT", "SMTP")
     for key, value in {"SMTP_HOST": "smtp.test", "SMTP_PORT": "587", "SMTP_USERNAME": "test",
                        "SMTP_PASSWORD": "test", "SENDER_EMAIL": "sender@example.com"}.items():
         monkeypatch.setenv(key, value)
