@@ -58,3 +58,34 @@
   with a verified disposable database. Do not claim unrun tests passed.
 - Do not push, deploy, modify production data, or rotate credentials without
   explicit owner authorization.
+
+## GitHub Actions CI
+
+- Pull requests to `master` run the hosted CI workflow with a disposable
+  PostgreSQL service and the matching pgvector extension. CI must set both the
+  application and migration database URLs explicitly.
+- Before any migration or test write, CI must verify `current_database()` and
+  a fresh per-job identity marker in both the application and test databases.
+  The test guard must reject a missing or mismatched marker, wrong database,
+  wrong service port, non-loopback host, or URL containing credentials. A CI
+  flag or loopback hostname alone is never proof of a disposable database.
+- CI uses generated ephemeral application keys, local document storage,
+  captured or mocked notifications, and no provider credentials, production
+  S3, or external tracing. Do not add repository secrets unless a reviewed
+  test genuinely requires them.
+- Keep the full applicable regression suite enabled. If a test needs an
+  external service, mock it or clearly isolate and explain the skip; do not
+  remove coverage merely to make CI green.
+- Keep workflow permissions minimal, pin third-party actions to reviewed
+  immutable revisions, and do not use `pull_request_target` for untrusted code.
+
+## Pull request review
+
+- Make changes on a feature branch and open a pull request to `master`. Do not
+  merge until the actual GitHub Actions result and human review are complete.
+- When the repository's Codex review integration is available, request a
+  review with `@codex review`, then inspect and resolve its actual findings.
+  Do not claim a Codex review ran unless the review result is visible on the
+  pull request.
+- Describe what the workflow runs and any unexecuted checks accurately in the
+  pull request. A local static check is not evidence that hosted CI passed.

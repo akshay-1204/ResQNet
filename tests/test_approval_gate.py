@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -22,6 +22,10 @@ from app.models.models import (
     DisasterEvent,
     ReliefRequest,
     ApprovalRequest,
+    Allocation,
+    AdminMFACredential,
+    AffectedArea,
+    Shelter,
 )
 
 from app.ai.workflows.approval_gate import (
@@ -61,7 +65,9 @@ def approval_gate_context():
                     email=f"gate-coord-{suffix}@example.com",
                     phone=f"91{int(suffix[:8], 16) % 100000000:08d}",
                     hashed_password="test-only",
-                    role="RELIEF_COORDINATOR",
+                    # Critical allocation approval is an Administrator-only
+                    # operation and also requires a confirmed MFA record.
+                    role="ADMIN",
                     is_active=True,
                 )
 
@@ -77,6 +83,14 @@ def approval_gate_context():
                 db.add_all([coordinator, citizen_user])
                 db.flush()
 
+                db.add(AdminMFACredential(
+                    user_id=coordinator.id,
+                    secret_ciphertext="test-only-encrypted-placeholder",
+                    confirmed_at=datetime.now(timezone.utc),
+                    recovery_code_digests=[],
+                ))
+                db.flush()
+
                 citizen = Citizen(
                     user_id=citizen_user.id,
                     location="Approval Gate Test Location",
@@ -90,19 +104,69 @@ def approval_gate_context():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    expected_end_at=datetime.now(timezone.utc) + timedelta(days=1),
+                    supported_relief_categories=["SHELTER"],
+                    latitude=17.385,
+                    longitude=78.4867,
+                    red_radius_km=5,
+                    yellow_radius_km=10,
+                    green_radius_km=20,
                 )
                 db.add(disaster)
                 db.flush()
+
+                db.add(AffectedArea(
+                    disaster_id=disaster.id,
+                    name="Synthetic approval gate area",
+                    severity="HIGH",
+                    state="Test State",
+                    district="Test District",
+                    city="Test City",
+                    status="ACTIVE",
+                    created_by_id=coordinator.id,
+                ))
+                db.flush()
+                from app.services.disaster_operations import configuration_snapshot
+                configuration_snapshot(
+                    db, disaster, coordinator.id,
+                    "Synthetic approval gate geography",
+                )
 
                 request = ReliefRequest(
                     citizen_id=citizen.id,
                     disaster_id=disaster.id,
                     description="Emergency shelter required",
                     location="Approval Gate Test Location",
+                    state="Test State",
+                    district="Test District",
+                    city="Test City",
+                    latitude=17.385,
+                    longitude=78.4867,
+                    location_accuracy_m=20,
+                    location_source="BROWSER_GPS",
+                    location_confirmed=True,
+                    location_captured_at=datetime.now(timezone.utc),
+                    location_zone="RED",
+                    location_uncertain=False,
                     people_count=3,
                     assistance_type=["SHELTER"],
                 )
                 db.add(request)
+                db.flush()
+
+                shelter = Shelter(
+                    name="Synthetic checkpoint test shelter",
+                    address="Test address",
+                    manager_id=coordinator.id,
+                    total_capacity=10,
+                    current_occupancy=0,
+                    latitude=17.385,
+                    longitude=78.4867,
+                    status="ACTIVE",
+                    operational_status="OPERATIONAL",
+                    operationally_suitable=True,
+                )
+                db.add(shelter)
                 db.flush()
 
                 workflow_id = f"approval-gate-{suffix}"
@@ -112,16 +176,27 @@ def approval_gate_context():
                     request_id=request.id,
                     approval_type="ALLOCATION",
                     proposed_plan={
-                        "shelter_id": None,
+                        "shelter_id": shelter.id,
                         "volunteer_id": None,
                         "allocation_details": {
-                            "notes": "Test proposal"
+                            "recommendation_summary": "Synthetic proposal for checkpoint validation"
+                        },
+                        "proposal_reference": workflow_id,
+                        "review_snapshot": {
+                            "request_id": request.id,
+                            "disaster_config_version": disaster.zone_config_version,
+                            "location_zone": "RED",
                         },
                     },
                     decision="PENDING",
                 )
 
                 db.add(approval)
+                db.flush()
+                approval.proposed_plan = {
+                    **approval.proposed_plan,
+                    "proposal_version": approval.id,
+                }
                 db.flush()
 
                 yield {
@@ -381,7 +456,8 @@ def test_real_persistent_approval_workflow(
     Application changes are rolled back by the fixture.
     Checkpoint records persist in resqnet_test_db.
 
-    No allocation is created or executed.
+    An approval resumes the persisted graph and executes the linked plan;
+    rejection completes without creating an allocation.
     """
 
     ctx = approval_gate_context
@@ -460,6 +536,8 @@ def test_real_persistent_approval_workflow(
     ctx["approval"].decision = decision
     ctx["approval"].approved_by = ctx["coordinator_id"]
     ctx["approval"].decided_at = datetime.now(timezone.utc)
+    if decision == "APPROVED":
+        ctx["db"].get(ReliefRequest, ctx["request_id"]).status = "APPROVED"
 
     db.flush()
 
@@ -494,6 +572,10 @@ def test_real_persistent_approval_workflow(
 
         assert result["approval_decision"] == decision
         assert result["workflow_status"] == decision
+
+        assert db.query(Allocation).filter_by(
+            request_id=ctx["request_id"]
+        ).count() == (1 if decision == "APPROVED" else 0)
 
         assert restored_graph.get_state(config).next == ()
 
@@ -703,6 +785,7 @@ def test_modified_approval_proposal_blocks_resume(
     ctx["approval"].decision = "APPROVED"
     ctx["approval"].approved_by = ctx["coordinator_id"]
     ctx["approval"].decided_at = datetime.now(timezone.utc)
+    ctx["db"].get(ReliefRequest, ctx["request_id"]).status = "APPROVED"
 
     # Modify the approved proposal after the workflow paused.
     ctx["approval"].proposed_plan = {
@@ -792,6 +875,7 @@ def test_completed_workflow_cannot_resume_again(
     ctx["approval"].decision = "APPROVED"
     ctx["approval"].approved_by = ctx["coordinator_id"]
     ctx["approval"].decided_at = datetime.now(timezone.utc)
+    ctx["db"].get(ReliefRequest, ctx["request_id"]).status = "APPROVED"
     ctx["db"].flush()
 
     with connect(connection_url, autocommit=True) as conn:
@@ -809,6 +893,9 @@ def test_completed_workflow_cannot_resume_again(
         )
 
         assert result["workflow_status"] == "APPROVED"
+        assert ctx["db"].query(Allocation).filter_by(
+            request_id=ctx["request_id"]
+        ).count() == 1
         assert graph.get_state(config).next == ()
 
         completed_checkpoint = graph.get_state(
@@ -825,6 +912,9 @@ def test_completed_workflow_cannot_resume_again(
 
         assert snapshot.next == ()
         assert snapshot.values["workflow_status"] == "APPROVED"
+        assert ctx["db"].query(Allocation).filter_by(
+            request_id=ctx["request_id"]
+        ).count() == 1
 
         # A completed graph must not advance to another node.
         assert (

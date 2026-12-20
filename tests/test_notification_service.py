@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from app.database.database import engine
+from database_safety import assert_application_test_database
 from datetime import datetime
 
 from app.models.models import (
@@ -23,7 +24,7 @@ from app.services.notification_service import (
 
 @pytest.fixture
 def db():
-    assert engine.url.database == "resqnet_db"
+    assert_application_test_database(engine)
 
     test_engine = create_engine(
         engine.url.set(database="resqnet_test_db")

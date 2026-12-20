@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database.database import engine
+from database_safety import assert_application_test_database
 from app.database.db import get_db
 from app.core.dependencies import get_current_user
 from app.api.routes.location import router
@@ -21,7 +22,7 @@ from app.models.models import (
 
 
 def test_location_agent_failure_tracking():
-    assert engine.url.database == "resqnet_db"
+    assert_application_test_database(engine)
 
     test_engine = create_engine(
         engine.url.set(database="resqnet_test_db")

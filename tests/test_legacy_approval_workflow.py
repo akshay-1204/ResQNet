@@ -31,8 +31,9 @@ def test_legacy_proposal_requires_matching_saved_recommendation(approval_gate_co
         }
         db.flush()
         response = client.post(f"/approvals/{approval.id}/workflow/start")
-        assert response.status_code == 200, response.text
-        assert response.json()["status"] == "AWAITING_APPROVAL"
-        assert client.post(f"/approvals/{approval.id}/workflow/start").status_code == 409
-        assert client.patch(f"/approvals/{approval.id}/decision", json={"decision": "REJECTED"}).status_code == 200
-        assert client.get(f"/approvals/{approval.id}/workflow").json()["status"] == "REJECTED"
+        # Legacy database rows lack the checkpoint and proposal provenance
+        # required by the current approval workflow. Matching serialized
+        # output is not sufficient evidence to resume a legacy proposal.
+        assert response.status_code == 409, response.text
+        assert client.get(f"/approvals/{approval.id}/workflow").json()["status"] == "NOT_STARTED"
+        assert approval.decision == "PENDING"

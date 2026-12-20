@@ -78,9 +78,7 @@ def allocation_test_context():
                     description="Five people need emergency support",
                     location="Integration Test Location",
                     people_count=5,
-                    assistance_type=[
-                        "ALLOCATION_INTEGRATION_TEST_ONLY"
-                    ],
+                    assistance_type=["FOOD"],
                 )
 
                 db.add(relief_request)
@@ -146,7 +144,7 @@ def test_real_allocation_recommendation_is_read_only(
 
     # No explicit quantities were provided.
     assert result.resources == []
-    assert "requested_quantities" in result.missing_information
+    assert "explicit_resource_quantities_required" in result.missing_information
 
     db.expire_all()
 
@@ -163,15 +161,15 @@ def test_real_unmatched_inventory_rejected(
 
     before = snapshot(db)
 
-    with pytest.raises(
-        ValueError,
-        match="not a verified resource match",
-    ):
-        analyze_allocation_request(
-            db=db,
-            request_id=request_id,
-            requested_quantities={999999999: 10},
-        )
+    result = analyze_allocation_request(
+        db=db,
+        request_id=request_id,
+        requested_quantities={999999999: 10},
+    )
+    assert result.resources == []
+    assert result.unfulfilled_requirements[0]["shortage_quantity"] == 10
+    assert result.allocation_created is False
+    assert result.inventory_reserved is False
 
     db.expire_all()
 

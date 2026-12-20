@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database.database import engine
+from database_safety import assert_application_test_database
 from app.models.models import (
     User,
     Citizen,
@@ -28,7 +29,7 @@ def shelter_test_data():
     Never run against the development database.
     """
 
-    assert engine.url.database == "resqnet_db"
+    assert_application_test_database(engine)
 
     test_engine = create_engine(
         engine.url.set(database="resqnet_test_db")
@@ -89,6 +90,13 @@ def shelter_test_data():
                         location="Test Area",
                         latitude=17.385,
                         longitude=78.4867,
+                        location_accuracy_m=20,
+                        location_source="BROWSER_GPS",
+                        location_confirmed=True,
+                        location_captured_at=datetime.now(timezone.utc),
+                        state="Test State",
+                        district="Test District",
+                        city="Test City",
                         people_count=25,
                         assistance_type=["SHELTER"],
                     )
@@ -113,6 +121,8 @@ def shelter_test_data():
                             status="ACTIVE",
                             latitude=17.386,
                             longitude=78.487,
+                            operational_status="OPERATIONAL",
+                            operationally_suitable=True,
                         ),
                         Shelter(
                             name="Suitable Middle Shelter",
@@ -124,6 +134,8 @@ def shelter_test_data():
                             status="ACTIVE",
                             latitude=17.390,
                             longitude=78.490,
+                            operational_status="OPERATIONAL",
+                            operationally_suitable=True,
                         ),
                         Shelter(
                             name="Suitable Far Shelter",
@@ -135,6 +147,8 @@ def shelter_test_data():
                             status="ACTIVE",
                             latitude=17.450,
                             longitude=78.500,
+                            operational_status="OPERATIONAL",
+                            operationally_suitable=True,
                         ),
                         Shelter(
                             name="Full Test Shelter",
@@ -306,8 +320,8 @@ def test_no_shelter_candidates(
 
     monkeypatch.setattr(
         agent_module,
-        "find_nearby_shelters",
-        lambda **kwargs: [],
+        "match_resources",
+        lambda *args, **kwargs: {"candidates": []},
     )
 
     result = analyze_shelter_request(

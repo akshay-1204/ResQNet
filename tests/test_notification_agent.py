@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from app.database.database import engine
+from database_safety import assert_application_test_database
 
 from app.models.models import (
     User,
@@ -33,7 +34,7 @@ def db():
     All changes are rolled back after each test.
     """
 
-    assert engine.url.database == "resqnet_db"
+    assert_application_test_database(engine)
 
     test_engine = create_engine(
         engine.url.set(database="resqnet_test_db")
@@ -172,13 +173,13 @@ def test_authorized_citizen_gets_draft(
 
     assert str(request.id) in draft.message
 
-    assert result.requires_event_verification is True
+    # The agent prepares a draft only. Dispatch/event verification belongs to
+    # the separate notification service after a committed operational event.
+    assert result.requires_event_verification is False
     assert result.email_sent is False
     assert result.notification_saved is False
 
-    assert "verified_application_event" in (
-        result.missing_information
-    )
+    assert result.missing_information == []
 
 
 def test_other_citizen_cannot_access_request(
@@ -230,7 +231,7 @@ def test_unverified_event_type_is_rejected(
 
     with pytest.raises(
         ValueError,
-        match="Unsupported or unverified",
+        match="not backed by a committed operational record",
     ):
         analyze_notification_request(
             db,

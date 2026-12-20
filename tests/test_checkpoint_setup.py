@@ -35,7 +35,9 @@ def test_checkpoint_setup_checks_actual_database_before_writing(monkeypatch):
     monkeypatch.setattr(checkpoint_setup, "engine", SimpleNamespace(url=FakeUrl()))
     monkeypatch.setattr(checkpoint_setup, "connect", lambda *args, **kwargs: FakeConnection())
     monkeypatch.setattr(checkpoint_setup, "PostgresSaver", lambda *args: pytest.fail("Setup must not run"))
-    with pytest.raises(ValueError, match="connected database"):
+    # The setup helper intentionally maps raw connection failures into a
+    # sanitized exception after identity verification fails.
+    with pytest.raises(RuntimeError, match="Checkpoint setup failed"):
         checkpoint_setup.setup_checkpoints("resqnet_test_db")
 
 

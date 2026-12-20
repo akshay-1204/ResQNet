@@ -9,8 +9,13 @@ from test_relief_status_protection import status_context
 
 
 def test_failed_email_can_be_retried_without_resending_success(status_context, monkeypatch):
+    # The endpoint's delivery function is replaced below, so this test checks
+    # SMTP status transitions rather than the global CI capture transport.
+    monkeypatch.setenv("RESQNET_EMAIL_TRANSPORT", "SMTP")
     db = status_context["db"]
     coordinator = status_context["coordinator"]
+    coordinator.role = "RELIEF_COORDINATOR"
+    db.flush()
     notification = Notification(
         user_id=status_context["citizen"].id, request_id=status_context["request_id"],
         event_key=f"dispatch-test-{uuid4().hex}", notification_type="REQUEST_RECEIVED",
@@ -44,6 +49,9 @@ def test_failed_email_can_be_retried_without_resending_success(status_context, m
 
 
 def test_smtp_refused_recipient_is_not_reported_as_sent(monkeypatch):
+    # CI captures notifications by default; this test explicitly exercises the
+    # SMTP refusal path with its mocked SMTP transport.
+    monkeypatch.setenv("RESQNET_EMAIL_TRANSPORT", "SMTP")
     for key, value in {"SMTP_HOST": "smtp.test", "SMTP_PORT": "587", "SMTP_USERNAME": "test",
                        "SMTP_PASSWORD": "test", "SENDER_EMAIL": "sender@example.com"}.items():
         monkeypatch.setenv(key, value)

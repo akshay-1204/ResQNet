@@ -31,8 +31,17 @@ def make_db(role="RELIEF_COORDINATOR", active=True):
 
     request = SimpleNamespace(
         id=1,
+        citizen_id=20,
+        disaster_id=30,
         people_count=5,
-        status="PENDING",
+        status="SUBMITTED",
+        location="Test Location",
+        contact_phone=None,
+        latitude=None,
+        longitude=None,
+        location_uncertain=True,
+        assistance_type=["FOOD"],
+        resource_requirements={},
     )
 
     def get_object(model, object_id):
@@ -89,7 +98,7 @@ def agent_mocks():
     allocation = AllocationAgentResult(
         request_id=1,
         people_count=5,
-        request_status="PENDING",
+        request_status="SUBMITTED",
         recommendation_summary="Human review is required.",
         missing_information=[
             "requested_quantities",
@@ -167,7 +176,7 @@ def test_coordinator_generates_combined_result(agent_mocks):
     )
 
     assert result.request_id == 1
-    assert result.request_status == "PENDING"
+    assert result.request_status == "SUBMITTED"
 
     assert result.location.requested_location == "Test Location"
     assert result.shelter.request_id == 1
@@ -175,7 +184,8 @@ def test_coordinator_generates_combined_result(agent_mocks):
     assert result.volunteer.request_id == 1
     assert result.allocation.request_id == 1
 
-    assert result.policy is None
+    assert result.policy is not None
+    assert result.policy.evidence_found is False
 
     assert "gps_coordinates" in result.missing_information
     assert "requested_quantities" in result.missing_information
@@ -191,7 +201,7 @@ def test_coordinator_generates_combined_result(agent_mocks):
     assert result.inventory_reserved is False
     assert result.notification_sent is False
 
-    agent_mocks["analyze_policy_request"].assert_not_called()
+    agent_mocks["analyze_policy_request"].assert_called_once()
 
     assert_no_database_writes(db)
 

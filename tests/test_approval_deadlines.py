@@ -1,33 +1,38 @@
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
-
-from app.models.models import AgentRun, Notification, Shelter, User
+from app.models.models import AgentRun, Notification, Shelter
+from conftest import make_supervisor_result
 from test_supervisor_integration import supervisor_context, supervisor_http_client
 
 
 def controlled_proposal(ctx, monkeypatch):
     db = ctx["db"]
     shelter = Shelter(name="Deadline test", address="Test", manager_id=ctx["coordinator"].id,
-                      total_capacity=20, current_occupancy=0, status="ACTIVE")
+                      total_capacity=20, current_occupancy=0, status="ACTIVE",
+                      operational_status="OPERATIONAL", operationally_suitable=True,
+                      latitude=17.385, longitude=78.4867)
     db.add(shelter)
     db.flush()
-    recommendation = SimpleNamespace(
-        allocation=SimpleNamespace(shelter=SimpleNamespace(shelter_id=shelter.id), volunteer=None,
-                                   resources=[], recommendation_summary="Review"),
-        model_dump=lambda **kwargs: {"summary": "Controlled recommendation"},
+    from app.schemas.intake import IntakeResult
+    monkeypatch.setattr(
+        "app.api.routes.supervisor.analyze_emergency_request",
+        lambda *args, **kwargs: IntakeResult(
+            location="Synthetic test location", people_count=5,
+            assistance_required=["SHELTER"], priority="MEDIUM",
+        ),
     )
-    monkeypatch.setattr("app.api.routes.supervisor.analyze_supervisor_request", lambda **kwargs: recommendation)
+    monkeypatch.setattr(
+        "app.api.routes.supervisor.analyze_supervisor_request",
+        lambda **kwargs: make_supervisor_result(
+            ctx["request_id"], people_count=5, shelter_id=shelter.id,
+        ),
+    )
 
 
 def test_assigned_reviewer_enforced(supervisor_context, monkeypatch):
     ctx = supervisor_context
     db = ctx["db"]
     controlled_proposal(ctx, monkeypatch)
-    reviewer = User(full_name="Assigned reviewer", email=f"review-{ctx['request_id']}@example.com",
-                    phone=f"5{ctx['request_id']:09d}", hashed_password="test-only",
-                    role="ADMIN", is_active=True)
-    db.add(reviewer)
-    db.flush()
+    reviewer = ctx["administrator"]
     with supervisor_http_client(db, ctx["coordinator"]) as client:
         created = client.post("/ai/supervisor/proposals", json={"request_id": ctx["request_id"], "reviewer_id": reviewer.id})
         assert created.status_code == 201, created.text
@@ -55,9 +60,10 @@ def test_expired_proposal_cannot_be_approved_and_can_be_closed(supervisor_contex
         created = client.post("/ai/supervisor/proposals", json={"request_id": ctx["request_id"]})
         assert created.status_code == 201, created.text
         proposal = created.json()
-        run = db.query(AgentRun).filter_by(workflow_id=proposal["workflow_id"]).one()
-        run.input_data = {**run.input_data, "expires_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()}
-        db.flush()
+    run = db.query(AgentRun).filter_by(workflow_id=proposal["workflow_id"]).one()
+    run.input_data = {**run.input_data, "expires_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()}
+    db.flush()
+    with supervisor_http_client(db, ctx["administrator"]) as client:
         assert client.patch(f"/approvals/{proposal['id']}/decision", json={"decision": "APPROVED"}).status_code == 409
         expired = client.post(f"/approvals/{proposal['id']}/expire")
         assert expired.status_code == 200, expired.text

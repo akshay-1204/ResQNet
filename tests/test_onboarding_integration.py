@@ -1,8 +1,8 @@
 from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.core.dependencies import get_current_user
-from app.core.security import create_access_token
 from app.main import app
+from conftest import session_bearer_headers
 from test_relief_status_protection import status_context
 
 
@@ -14,7 +14,7 @@ def test_public_applications_require_review(status_context, monkeypatch):
     previous = app.dependency_overrides.pop(get_current_user, None)
     ctx["coordinator"].role = "ADMIN"
     db.flush()
-    admin = {"Authorization": "Bearer " + create_access_token({"id": ctx["coordinator"].id})}
+    admin = session_bearer_headers(db, ctx["coordinator"])
     try:
         with TestClient(app) as client:
             base = {"full_name": "Synthetic Applicant", "password": "test-password-123"}
@@ -31,8 +31,9 @@ def test_public_applications_require_review(status_context, monkeypatch):
             assert profile.status_code == 200 and profile.json()["verification_status"] == "PENDING"
             assert client.get("/users/", headers=vh).status_code == 403
             assert client.patch(f"/volunteers/{profile.json()['id']}/verification", headers=vh, json={"verification_status": "VERIFIED"}).status_code == 403
-            assert client.patch(f"/volunteers/{profile.json()['id']}/verification", headers=admin, json={"verification_status": "VERIFIED"}).status_code == 200
-            assert client.get("/volunteers/me", headers=vh).json()["verification_status"] == "VERIFIED"
+            bypass = client.patch(f"/volunteers/{profile.json()['id']}/verification", headers=admin, json={"verification_status": "VERIFIED"})
+            assert bypass.status_code == 409
+            assert client.get("/volunteers/me", headers=vh).json()["verification_status"] == "PENDING"
             org = {**base, "email": f"org-{suffix}@example.com", "phone": f"8{int(suffix,16)%1000000000:09d}", "organization_name": "Synthetic NGO", "organization_address": "Test area"}
             result = client.post("/users/register-organization", json=org)
             assert result.status_code == 201, result.text
@@ -44,8 +45,9 @@ def test_public_applications_require_review(status_context, monkeypatch):
             create = {"name": "Second NGO", "address": "Test area", "contact_email": org["email"], "contact_phone": org["phone"]}
             assert client.post("/organizations/", headers=oh, json=create).status_code == 403
             assert client.patch(f"/organizations/{record.json()['id']}/verification", headers=oh, json={"verification_status": "VERIFIED"}).status_code == 403
-            assert client.patch(f"/organizations/{record.json()['id']}/verification", headers=admin, json={"verification_status": "VERIFIED"}).status_code == 200
-            assert client.get("/organizations/me", headers=oh).json()["verification_status"] == "VERIFIED"
+            bypass = client.patch(f"/organizations/{record.json()['id']}/verification", headers=admin, json={"verification_status": "VERIFIED"})
+            assert bypass.status_code == 409
+            assert client.get("/organizations/me", headers=oh).json()["verification_status"] == "PENDING"
     finally:
         if previous is not None:
             app.dependency_overrides[get_current_user] = previous

@@ -1,4 +1,5 @@
 ﻿from datetime import datetime, timezone
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
@@ -20,6 +21,7 @@ from app.models.models import (
 from app.ai.agents.supervisor_agent import (
     analyze_supervisor_request,
 )
+from conftest import make_test_user
 
 
 @pytest.fixture
@@ -70,6 +72,7 @@ def supervisor_context():
 
                 db.add_all([coordinator, citizen_user])
                 db.flush()
+                administrator = make_test_user(db, "ADMIN")
 
                 citizen = Citizen(
                     user_id=citizen_user.id,
@@ -84,9 +87,33 @@ def supervisor_context():
                     severity="HIGH",
                     status="ACTIVE",
                     started_at=datetime.now(timezone.utc),
+                    expected_end_at=datetime.now(timezone.utc) + timedelta(days=1),
+                    supported_relief_categories=["SUPERVISOR_INTEGRATION_TEST_ONLY", "SHELTER"],
+                    latitude=17.385,
+                    longitude=78.4867,
+                    red_radius_km=5,
+                    yellow_radius_km=10,
+                    green_radius_km=20,
                 )
                 db.add(disaster)
                 db.flush()
+                from app.models.models import AffectedArea
+                from app.services.disaster_operations import configuration_snapshot
+                db.add(AffectedArea(
+                    disaster_id=disaster.id,
+                    name="Synthetic Supervisor Test Area",
+                    severity="HIGH",
+                    state="Test State",
+                    district="Test District",
+                    city="Test City",
+                    status="ACTIVE",
+                    created_by_id=coordinator.id,
+                ))
+                db.flush()
+                configuration_snapshot(
+                    db, disaster, coordinator.id,
+                    "Synthetic Supervisor test area and zone snapshot",
+                )
 
                 request = ReliefRequest(
                     citizen_id=citizen.id,
@@ -94,9 +121,18 @@ def supervisor_context():
                     description="Five people need emergency food",
                     location="Supervisor Test Location",
                     people_count=5,
-                    assistance_type=[
-                        "SUPERVISOR_INTEGRATION_TEST_ONLY"
-                    ],
+                    state="Test State",
+                    district="Test District",
+                    city="Test City",
+                    latitude=17.385,
+                    longitude=78.4867,
+                    location_accuracy_m=20,
+                    location_source="BROWSER_GPS",
+                    location_confirmed=True,
+                    location_captured_at=datetime.now(timezone.utc),
+                    location_zone="RED",
+                    location_uncertain=False,
+                    assistance_type=["SHELTER"],
                 )
                 db.add(request)
                 db.flush()
@@ -104,7 +140,9 @@ def supervisor_context():
                 yield {
                     "db": db,
                     "request_id": request.id,
+                    "disaster_id": disaster.id,
                     "coordinator": coordinator,
+                    "administrator": administrator,
                     "citizen": citizen_user,
                 }
 
@@ -143,8 +181,12 @@ def snapshot(db):
     }
 
 
-def test_real_supervisor_workflow_is_read_only(supervisor_context):
+def test_real_supervisor_workflow_is_read_only(supervisor_context, monkeypatch):
     db = supervisor_context["db"]
+    monkeypatch.setattr(
+        "app.services.retrieval_service.generate_query_embedding",
+        lambda query: [0.0] * 2048,
+    )
 
     before = snapshot(db)
 
@@ -155,7 +197,7 @@ def test_real_supervisor_workflow_is_read_only(supervisor_context):
     )
 
     assert result.request_id == supervisor_context["request_id"]
-    assert result.request_status == "PENDING"
+    assert result.request_status == "SUBMITTED"
 
     assert result.location is not None
     assert result.shelter.request_id == result.request_id
@@ -163,8 +205,10 @@ def test_real_supervisor_workflow_is_read_only(supervisor_context):
     assert result.volunteer.request_id == result.request_id
     assert result.allocation.request_id == result.request_id
 
-    # No policy document or question was supplied.
-    assert result.policy is None
+    # The Supervisor always invokes policy retrieval for applicable evidence;
+    # without reviewed evidence, it returns a safe manual-review result.
+    assert result.policy is not None
+    assert result.policy.evidence_found is False
 
     assert result.requires_human_approval is True
     assert result.allocation_created is False
@@ -172,7 +216,7 @@ def test_real_supervisor_workflow_is_read_only(supervisor_context):
     assert result.notification_sent is False
 
     assert result.allocation.resources == []
-    assert "requested_quantities" in result.missing_information
+    assert "policy_evidence" in result.missing_information
 
     db.expire_all()
 
@@ -215,7 +259,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.database.db import get_db
-from app.core.dependencies import get_current_user
+from conftest import session_bearer_headers
 
 
 @contextmanager
@@ -231,16 +275,11 @@ def supervisor_http_client(db, user):
     def override_get_db():
         yield db
 
-    def override_get_current_user():
-        return user
-
     try:
         app.dependency_overrides[get_db] = override_get_db
-        app.dependency_overrides[
-            get_current_user
-        ] = override_get_current_user
 
         with TestClient(app) as client:
+            client.headers.update(session_bearer_headers(db, user))
             yield client
 
     finally:
@@ -248,10 +287,14 @@ def supervisor_http_client(db, user):
         app.dependency_overrides.update(previous_overrides)
 
 
-def test_supervisor_api_coordinator_success(supervisor_context):
+def test_supervisor_api_coordinator_success(supervisor_context, monkeypatch):
     db = supervisor_context["db"]
     request_id = supervisor_context["request_id"]
     coordinator = supervisor_context["coordinator"]
+    monkeypatch.setattr(
+        "app.services.retrieval_service.generate_query_embedding",
+        lambda query: [0.0] * 2048,
+    )
 
     before = snapshot(db)
 
@@ -266,7 +309,7 @@ def test_supervisor_api_coordinator_success(supervisor_context):
     data = response.json()
 
     assert data["request_id"] == request_id
-    assert data["request_status"] == "PENDING"
+    assert data["request_status"] == "SUBMITTED"
 
     assert data["location"] is not None
     assert data["shelter"]["request_id"] == request_id
@@ -274,7 +317,8 @@ def test_supervisor_api_coordinator_success(supervisor_context):
     assert data["volunteer"]["request_id"] == request_id
     assert data["allocation"]["request_id"] == request_id
 
-    assert data["policy"] is None
+    assert data["policy"] is not None
+    assert data["policy"]["evidence_found"] is False
     assert data["requires_human_approval"] is True
     assert data["allocation_created"] is False
     assert data["inventory_reserved"] is False
