@@ -169,7 +169,7 @@ async def _login(page, portal: str, account_key: str):
 
 async def _assert_session_cookie(context, portal: str):
     name = f"resqnet_refresh_{portal}"
-    cookies = await context.cookies(ORIGIN)
+    cookies = await context.cookies()
     cookie = next((item for item in cookies if item["name"] == name), None)
     if cookie is None or not cookie.get("httpOnly") or not cookie.get("secure"):
         raise AssertionError("Role-specific secure HttpOnly refresh cookie was not stored")
@@ -206,7 +206,7 @@ async def _assert_refresh_rejected(browser, portal: str, token: str, *, expired:
     )
     if status != 401:
         raise AssertionError("Invalid or expired browser refresh cookie was not rejected")
-    remaining = await context.cookies(ORIGIN)
+    remaining = await context.cookies()
     if any(item["name"] == f"resqnet_refresh_{portal}" for item in remaining):
         raise AssertionError("Rejected browser refresh cookie was not cleared")
     await context.close()
@@ -235,7 +235,7 @@ async def run_browser_checks() -> None:
         await frame.get_by_role("status").filter(has_text="different portal").wait_for(timeout=15000)
         if await wrong_role.locator(".rq-role-pill").count():
             raise AssertionError("A mismatched role reached a portal dashboard")
-        if any(item["name"] == "resqnet_refresh_citizen" for item in await context.cookies(ORIGIN)):
+        if any(item["name"] == "resqnet_refresh_citizen" for item in await context.cookies()):
             raise AssertionError("Mismatched portal login created a role cookie")
         await wrong_role.close()
         print("BROWSER_ROLE_MISMATCH_DENIED=PASS")
@@ -254,7 +254,7 @@ async def run_browser_checks() -> None:
                 await frame.locator('input[name="mfa_code"]').fill(invalid_code)
                 await frame.locator('button[type="submit"]').click()
                 await frame.get_by_role("status").filter(has_text="not accepted").wait_for(timeout=15000)
-                if any(item["name"] == "resqnet_refresh_admin" for item in await context.cookies(ORIGIN)):
+                if any(item["name"] == "resqnet_refresh_admin" for item in await context.cookies()):
                     raise AssertionError("Rejected Administrator MFA attempt created a session cookie")
             access_token = await _login(page, portal, account)
             if portal != "admin":
@@ -306,14 +306,14 @@ async def run_browser_checks() -> None:
         print("BROWSER_CONCURRENT_TAB_REFRESH=PASS")
 
         # Distinct role sessions remain independent in a shared browser.
-        cookie_names = {item["name"] for item in await context.cookies(ORIGIN)}
+        cookie_names = {item["name"] for item in await context.cookies()}
         expected_cookies = {f"resqnet_refresh_{portal}" for portal in PORTALS}
         if not expected_cookies.issubset(cookie_names):
             raise AssertionError("Concurrent role sessions did not keep separate cookies")
         for portal, (page, old_token, _access_token) in pages.items():
             await _sign_out(page)
             await _wait_for_login_frame(page)
-            if any(item["name"] == f"resqnet_refresh_{portal}" for item in await context.cookies(ORIGIN)):
+            if any(item["name"] == f"resqnet_refresh_{portal}" for item in await context.cookies()):
                 raise AssertionError("Sign out did not clear the role refresh cookie")
             await _assert_refresh_rejected(browser, portal, old_token)
             print(f"BROWSER_LOGOUT_{portal.upper()}=PASS")
