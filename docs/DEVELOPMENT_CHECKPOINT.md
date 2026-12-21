@@ -2373,9 +2373,10 @@ migration after d71a6c4f208e, a centralized NVIDIA-default/Gemini-optional embed
 interface, administrator-controlled provider selection and re-embedding, complete-set
 retrieval checks, safe provider health categories, and Streamlit provider status
 controls. Existing chat configuration and 2048-dimensional vector storage remain
-unchanged. These changes are under isolated acceptance testing in this branch; do not
-describe them as production or hosted-CI accepted until the integrated suite and
-GitHub Actions complete successfully.
+unchanged. PR #2 merged these changes into master at `d2fcc3a7eca7b4a0273f3d7095ed9206e2b948f2`.
+The Gemini REST correction was merged by PR #3 at `92fc145f324c7908924513e8c6cd8b26eab5de7f`.
+Hosted CI for both the PR and the post-merge master passed; this does not constitute
+a live Gemini provider probe.
 
 ### Gemini batch REST compatibility correction — 2026-12-21
 
@@ -2385,8 +2386,10 @@ The request builder had placed `taskType` and `outputDimensionality` under
 request while retaining `gemini-embedding-001`, 2048 dimensions, and distinct
 `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY` tasks. The official Gemini embedding API
 documents `batchEmbedContents`, the retrieval task types, and output dimensionality:
-https://ai.google.dev/api/embeddings. No live provider request was made, so Gemini
-cloud recovery remains unverified.
+https://ai.google.dev/api/embeddings. At implementation time no live provider request
+was made. Subsequent to deployment, the owner reports a live EC2 Gemini embedding
+health probe returned `HEALTHY` with 2048 dimensions; Codex did not independently
+inspect that probe.
 
 Dimension errors now carry only expected and actual vector lengths into health output;
 vector values, credentials, and input text are not included. Malformed response shapes
@@ -2401,7 +2404,48 @@ full embedding-module run reached the NVIDIA compatibility test, which could not
 import the missing `langchain` package in the available system Python; no provider
 call was made. The checkout has no project
 `.venv`, and no verified disposable PostgreSQL test target is available here. Thus the
-complete module and full regression suite are not accepted as passing; database-backed
-tests and live Gemini/NVIDIA checks remain unrun. Static syntax and diff checks are
-recorded separately in the task report. No database, AWS resource, or production
-configuration was touched.
+local complete module run did not finish cleanly and the local full suite was not run.
+The hosted PR CI and post-merge master CI both passed **247 passed, 13 skipped,
+0 failed**; run 50730264679 is the PR run and run 50730799999 is the master push run.
+CI included NVIDIA compatibility tests, mocked Gemini regression tests, disposable
+database migrations and embedding backfill/isolation/idempotency/downgrade checks.
+No live Gemini or NVIDIA request was made. Static syntax and diff checks passed.
+No database, AWS resource, or production configuration was touched.
+
+### Competition release status — 2026-12-21
+
+The public repository is at master `92fc145f324c7908924513e8c6cd8b26eab5de7f`.
+PRs #1, #2, and #3 are merged; PR #3 contains the Gemini batch REST payload fix.
+The post-merge master Actions run `50730799999` completed successfully with
+**247 passed, 13 skipped, 0 failed**. The public skipped tests use a private QA
+runner that is not included in the repository.
+
+The owner reports the cloud deployment revision as `92fc145f324c7908924513e8c6cd8b26eab5de7f`,
+which matches current master. The public hostname did not resolve in this verification
+environment, and no cloud shell/runtime connection was available, so current live
+availability, deployed container digest and cloud database revision were not
+independently verified. The source chain contains 13 migrations with head
+`e40f92c7186b`; hosted CI verifies the schema work only on isolated disposable
+PostgreSQL services.
+
+**Owner-reported / owner-verified cloud evidence:** after deploying the Gemini REST
+correction, the owner ran a live Gemini embedding health probe on EC2 and reported
+`HEALTHY`, 2048 dimensions. The owner also completed a cloud Administrator RAG
+demonstration with a synthetic document: ingestion, Gemini embeddings, retrieval,
+cited answer generation, then archival of that synthetic draft. Codex did not
+independently inspect either result. This does not establish full role-chatbot
+verification or production emergency readiness. The prior NVIDIA timeout remains
+the last reported NVIDIA embedding health result.
+
+The public checkout does not include the operator's cloud Compose or host configuration.
+EC2/EBS sizing, IAM role policy, VPC/security-group rules, Caddy configuration, S3
+bucket policy, and backup retention remain unverified. The previous shared PostgreSQL
+credential exposure remains a deferred security issue; rotation was not authorized or
+performed. Preserve the existing production deployment and do not make AWS changes during release preparation.
+
+Proposed competition tag: `v1.0.0-competition`. If approved, create it
+only after PR #4 is merged, pointing to the final resulting `master` commit so the
+tag includes application source and release documentation. The tag was not created.
+Owner-reported Gemini health is recorded above; independent runtime verification,
+deployment-topology evidence and the deferred credential issue remain release
+limitations.

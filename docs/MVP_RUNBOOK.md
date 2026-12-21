@@ -1882,23 +1882,26 @@ The acceptance is limited to the critical local MVP path; it does not claim ever
 
 ### Deferred checks and Docker preparation boundary
 
-Deferred checks include the exact responsive viewport matrix, GPS-denial/manual fallback and further SOS cases, broad model-generated/multilingual quality, genuine NGO registration/operations, official content approval for the Common Draft, and real SMTP delivery. Production readiness still requires approved provider configuration, Docker build/runtime and health validation, reviewed network/TLS/database connectivity, production monitoring and deployment checks. Public deployment is not accepted.
+Deferred checks include the exact responsive viewport matrix, GPS-denial/manual fallback and further SOS cases, broad model-generated/multilingual quality, genuine NGO registration/operations, official content approval for the Common Draft, and real SMTP delivery. Production readiness still requires current provider health, independently verified network/TLS/database connectivity, production monitoring and deployment checks. The owner reports a public deployment; independent public availability could not be confirmed from this verification environment.
 
 **Docker local smoke: PASS (owner verified).** Both containers were healthy, all 12 Alembic migrations completed against the isolated Docker smoke database, and browser access was verified. The explicit migration URL safeguard remains required. The ignored `.env.docker` file must remain private.
 
-**AWS / public deployment: NOT READY.** AWS runtime, production storage and networking, TLS/ingress, monitoring, real notification delivery, and production operational readiness remain separate work. The Common Draft is inactive, and legitimate NGO verification prerequisites remain unresolved. A previously exposed shared PostgreSQL credential is a deferred security issue; no rotation was authorized or performed. Keep `resqnet_qa_db` until separately authorized backup and cleanup.
+**AWS / public deployment: OWNER-REPORTED DEPLOYMENT; LIMITED INDEPENDENT VERIFICATION.** The owner reports `https://resqnet-india.duckdns.org` is deployed from `92fc145f324c7908924513e8c6cd8b26eab5de7f`, which GitHub confirms is current `master`. This environment could not resolve the hostname, so live availability and running revision are not independently confirmed. **Owner-reported / owner-verified cloud checks:** after deploying the Gemini REST correction, the owner ran a live EC2 Gemini embedding health probe and reported `HEALTHY` with 2048 dimensions. The owner also completed a cloud Administrator RAG demonstration using a synthetic document: ingestion, Gemini embeddings, retrieval, cited answer generation, then archival of the synthetic draft. Codex did not independently inspect these results. They do not establish full role-chatbot verification or production emergency readiness. The public repository has no cloud Compose or host configuration; exact EC2/EBS, IAM, VPC/security-group, Caddy, backup, and live S3 policy settings were not inspected. Do not infer production configuration from local smoke files. The Common Draft remains inactive, legitimate NGO verification prerequisites remain unresolved, real notification delivery is unverified, and the previously exposed shared PostgreSQL credential remains a deferred security issue; it was not rotated. Keep `resqnet_qa_db` until separately authorized backup and cleanup.
 
 ### Migration compatibility for known installations
 
 Verified local revision evidence records `resqnet_db` and `resqnet_qa_db` at
 `d71a6c4f208e`; the owner verified all 12 migrations completed for the isolated
-Docker smoke database. No other local installation was reported. External or
-unreported installations remain unknown.
+Docker smoke database at that time. The current source has 13 revisions with
+head `e40f92c7186b`; GitHub Actions verified that revision's migration and
+provider-space checks against isolated disposable databases. The deployed cloud
+database revision was not independently queried. No other local installation
+was reported. External or unreported installations remain unknown.
 
 Four historical revisions are retained under `docs/migration_archive/legacy/`,
 outside Alembic's active version directory. They form a separate chain ending
-at `f42a1bc23456`. The current 12-revision chain and its one head remain
-unchanged. A legacy-stamped database is not automatically compatible: inspect
+at `f42a1bc23456`. The current 13-revision chain has one head,
+`e40f92c7186b`. A legacy-stamped database is not automatically compatible: inspect
 its version and schema, do not run the current migration or stamp the current
 head, and require a separately reviewed and tested bridge before upgrading.
 
