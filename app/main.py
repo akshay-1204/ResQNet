@@ -1,5 +1,6 @@
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pathlib import Path
@@ -38,11 +39,24 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.identity import router as identity_router
 from app.api.routes.emergency_reports import router as emergency_reports_router
 from app.api.routes.chatbot import router as chatbot_router
+from app.core.browser_auth import browser_auth_origins
 
 app = FastAPI(
     title="ResQNet",
     description="AI-Powered Disaster Relief & Resource Coordination System",
     version="1.0.0"
+)
+
+# The Streamlit browser component uses credentialed fetch only for the narrow
+# browser login/refresh/logout routes. Keep an exact origin allowlist; never
+# enable wildcard origins with credentials.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(browser_auth_origins()),
+    allow_credentials=True,
+    allow_methods=["POST"],
+    allow_headers=["Content-Type"],
+    max_age=300,
 )
 
 

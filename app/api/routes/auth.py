@@ -4,7 +4,8 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from jose import JWTError
 from sqlalchemy import text
@@ -12,6 +13,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import bearer_scheme, get_current_user, require_roles
+from app.core.browser_auth import (
+    PORTAL_ROLES,
+    ROLE_COOKIES,
+    clear_refresh_cookie,
+    require_browser_origin,
+    set_refresh_cookie,
+)
 from app.core.security import (
     create_token,
     decode_access_token,
@@ -41,8 +49,10 @@ from app.schemas.user import (
     PasswordRecoveryConfirmation,
     PasswordRecoveryRequest,
     TokenRefreshRequest,
+    UserLogin,
 )
-from app.services.auth import create_token_pair, refresh_token_pair
+from app.services.auth import create_token_pair, refresh_token_pair, revoke_refresh_session
+from app.core.security import REFRESH_TOKEN_EXPIRE_DAYS
 from app.services.auth_service import enforce_rate_limit
 from app.services.admin_security_service import replace_administrator_recovery_codes
 from app.utils.email import send_password_recovery_email, send_welcome_email
@@ -248,6 +258,102 @@ def refresh_tokens(payload: TokenRefreshRequest, request: Request, db: Session =
         identity=purpose_secret_digest("auth-session", payload.refresh_token)[:32], limit=20,
     )
     return refresh_token_pair(db, payload.refresh_token)
+
+
+def _browser_portal(portal: str) -> str:
+    normalized = portal.lower()
+    if normalized not in PORTAL_ROLES:
+        raise HTTPException(status_code=404, detail="Portal is not available")
+    return normalized
+
+
+def _browser_session_expired(portal: str) -> JSONResponse:
+    response = JSONResponse(status_code=401, content={"detail": "Browser session is invalid or expired"})
+    clear_refresh_cookie(response, portal)
+    return response
+
+
+@router.post("/browser/{portal}/login")
+def browser_login(
+    portal: str,
+    payload: UserLogin,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Authenticate a browser component without exposing refresh tokens."""
+    portal = _browser_portal(portal)
+    require_browser_origin(request)
+    # Reuse the established password, rate-limit and Administrator MFA path.
+    from app.api.routes.users import login_user
+
+    pair = login_user(payload, request, db)
+    actual_role = pair.get("role", "").upper()
+    if actual_role != PORTAL_ROLES[portal]:
+        revoke_refresh_session(db, pair["refresh_token"])
+        raise HTTPException(status_code=403, detail="Choose the portal assigned to this account")
+    set_refresh_cookie(response, portal, pair["refresh_token"], REFRESH_TOKEN_EXPIRE_DAYS * 86400)
+    return {
+        "access_token": pair["access_token"],
+        "token_type": pair["token_type"],
+        "expires_in": pair["expires_in"],
+        "role": actual_role,
+    }
+
+
+@router.post("/browser/{portal}/refresh")
+def browser_refresh(
+    portal: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    portal = _browser_portal(portal)
+    require_browser_origin(request)
+    raw_token = request.cookies.get(ROLE_COOKIES[portal])
+    if not raw_token:
+        return _browser_session_expired(portal)
+    enforce_rate_limit(
+        db,
+        request,
+        scope="refresh_token",
+        identity=purpose_secret_digest("auth-session", raw_token)[:32],
+        limit=20,
+    )
+    try:
+        pair = refresh_token_pair(db, raw_token)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        return _browser_session_expired(portal)
+    actual_role = pair.get("role", "").upper()
+    if actual_role != PORTAL_ROLES[portal]:
+        return _browser_session_expired(portal)
+    # Rotation and all session/MFA checks remain in the existing service.
+    set_refresh_cookie(response, portal, pair["refresh_token"], REFRESH_TOKEN_EXPIRE_DAYS * 86400)
+    return {
+        "access_token": pair["access_token"],
+        "token_type": pair["token_type"],
+        "expires_in": pair["expires_in"],
+        "role": actual_role,
+    }
+
+
+@router.post("/browser/{portal}/logout", status_code=status.HTTP_204_NO_CONTENT)
+def browser_logout(
+    portal: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    portal = _browser_portal(portal)
+    require_browser_origin(request)
+    raw_token = request.cookies.get(ROLE_COOKIES[portal])
+    if raw_token:
+        revoke_refresh_session(db, raw_token)
+    clear_refresh_cookie(response, portal)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
 
 
 @router.post("/logout")

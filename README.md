@@ -103,6 +103,14 @@ Edit `.env` locally with your own database connection, JWT secret, and any NVIDI
 or SMTP settings you intend to use. Never commit the file or real credentials.
 The local frontend uses `RESQNET_API_URL`, defaulting to `http://127.0.0.1:18000`.
 Docker Compose overrides this with its internal API service address.
+Browser sign-in uses `RESQNET_BROWSER_API_URL`, which must be reachable from
+the user's browser (the local default is `http://127.0.0.1:18000`). The API
+accepts browser authentication only from the exact origins in
+`RESQNET_FRONTEND_ORIGINS`. Refresh credentials are role-specific,
+`HttpOnly; Secure; SameSite=Strict` cookies; access tokens remain transient
+in Streamlit's server session. The browser never stores either credential in
+local or session storage. Administrator sign-in and refresh retain the existing
+MFA checks.
 
 The Alembic chain starts with the V2 schema and builds application tables in a
 new database. Before migration, create the database and make sure PostgreSQL has

@@ -104,3 +104,33 @@ def refresh_token_pair(db: Session, raw_token: str) -> dict:
         "user_id": user.id,
         "role": "NGO" if user.role.upper() == "ORGANIZATION" else user.role.upper(),
     }
+
+
+def revoke_refresh_session(db: Session, raw_token: str) -> bool:
+    """Revoke the session represented by a valid refresh token, if present.
+
+    Invalid, expired, or already-rotated cookies are deliberately treated as
+    no-ops so browser logout can always clear its cookie without disclosing
+    whether a session still exists.
+    """
+    try:
+        claims = decode_access_token(raw_token)
+        if claims.get("token_type") != "refresh":
+            return False
+        session_id = int(claims.get("sid"))
+        user_id = int(claims.get("sub"))
+    except (JWTError, TypeError, ValueError):
+        return False
+
+    session = db.query(AuthSession).filter(AuthSession.id == session_id).with_for_update().first()
+    if (
+        session is None
+        or session.user_id != user_id
+        or session.revoked_at is not None
+        or session.expires_at <= datetime.now(timezone.utc)
+        or not verify_purpose_secret_digest("auth-session", raw_token, session.token_digest)
+    ):
+        return False
+    session.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    return True

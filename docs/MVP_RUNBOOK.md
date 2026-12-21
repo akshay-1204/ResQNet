@@ -1973,14 +1973,53 @@ printed. Keep explicit tracing off until the owner supplies a key and authorizes
 synthetic-only inspection. The new safe outcome labels carry only allowlisted
 categories when tracing is configured.
 
-**Refresh restoration remains blocked.** The current client stores access and
-refresh tokens in Streamlit `session_state`; full page refresh loses that
-in-memory state. Before coding restoration, confirm the browser-to-API route and
-same-origin reverse-proxy behavior needed to set a server-managed
-`HttpOnly; Secure; SameSite` cookie. A server-side Python HTTP client cannot
-set a browser cookie. Never use localStorage for bearer/refresh tokens or extend
-expiry arbitrarily. Separately test one-tab reload, WebSocket reconnect,
-multi-role tabs and Administrator MFA step-up after a reviewed design exists.
+**Browser refresh restoration — feature branch only, not deployed.** The
+confirmed cause was that access and refresh tokens lived in Streamlit
+`session_state`, which is recreated by a hard browser reload. The
+`codex/refresh-auth-persistence` branch adds a browser component and
+role-specific `HttpOnly; Secure; SameSite=Strict` refresh cookies. Cookies
+are accepted only from exact configured frontend origins; refresh and logout
+retain the existing session-digest, expiry, revocation and Administrator MFA
+checks. The browser stores no access or refresh token in local/session storage.
+The branch is not ready for production until its isolated tests pass and the
+approved Caddy route and production environment values are reviewed.
+
+The observed Caddy site currently forwards all public paths to Streamlit at
+`127.0.0.1:18501`; the API stays on loopback port 18000. Proposed production
+configuration (not applied) is to route only the 12
+`/api/auth/browser/{citizen|volunteer|ngo|admin}/{login|refresh|logout}`
+paths to the API, stripping the `/api` prefix, and leave all other paths on
+Streamlit. Inside the existing Caddy site block, the proposed handler is:
+
+```caddyfile
+@browser_auth path /api/auth/browser/citizen/login /api/auth/browser/citizen/refresh /api/auth/browser/citizen/logout /api/auth/browser/volunteer/login /api/auth/browser/volunteer/refresh /api/auth/browser/volunteer/logout /api/auth/browser/ngo/login /api/auth/browser/ngo/refresh /api/auth/browser/ngo/logout /api/auth/browser/admin/login /api/auth/browser/admin/refresh /api/auth/browser/admin/logout
+handle @browser_auth {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18000
+}
+handle {
+    reverse_proxy 127.0.0.1:18501
+}
+```
+
+Proposed API environment:
+
+```text
+RESQNET_BROWSER_API_URL=https://resqnet-india.duckdns.org/api
+RESQNET_FRONTEND_ORIGINS=https://resqnet-india.duckdns.org
+RESQNET_BROWSER_AUTH_COOKIE_PATH=/api/auth/browser
+```
+
+Before any infrastructure change, back up the current Caddyfile, run
+`sudo caddy validate --config /etc/caddy/Caddyfile`, and review the exact
+route diff. After separate approval, reload Caddy and verify an unauthenticated
+POST to a known browser refresh path returns the API's sanitized 401 (not a
+Streamlit page); verify the site still serves Streamlit and no general API path
+is proxied. Rollback is restoring the backed-up Caddyfile and reloading Caddy.
+Do not expose port 18000 publicly. Browser refresh, invalid-cookie handling,
+role isolation, multi-tab behavior, CSRF and logout remain unverified against a
+real browser until the isolated suite and later owner-approved deployment
+checks succeed.
 
 Admin Management now renders its shared review confirmation once after all tabs.
 The NGO page explains that registration evidence review is independent of

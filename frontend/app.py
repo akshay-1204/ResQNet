@@ -6,7 +6,8 @@ from pathlib import Path
 import requests
 import streamlit as st
 
-from components.portal_access import login_failure_message, normalize_public_role, pages_for_role, portal_for_role
+from components.portal_access import normalize_public_role, pages_for_role, portal_for_role
+from components.browser_auth import browser_auth
 from components.auth_navigation import (
     apply_auth_transition,
     auth_sections,
@@ -14,7 +15,6 @@ from components.auth_navigation import (
     profile_check_can_retry,
     queue_auth_transition,
     queue_password_reset_if_success,
-    return_to_portal_sign_in,
 )
 from components.signup import render_organization_signup, render_signup, render_volunteer_signup
 from components.safe_page_errors import run_navigation_safely
@@ -32,6 +32,12 @@ PORTALS = {
     "Volunteer": ("VOLUNTEER", "Support approved field operations and assignments."),
     "NGO": ("NGO", "Coordinate verified organization resources and offers."),
     "Administrator": ("ADMIN", "Manage disaster response and authorized operations."),
+}
+BROWSER_PORTAL_LABELS = {
+    "citizen": "Citizen",
+    "volunteer": "Volunteer",
+    "ngo": "NGO",
+    "admin": "Administrator",
 }
 
 
@@ -102,54 +108,49 @@ def _portal_auth(portal: str) -> None:
     flash_message = st.session_state.pop(flash_key, None)
     if flash_message and section == "Sign in":
         st.success(flash_message)
+    browser_auth_notice = st.session_state.pop("browser_auth_notice", None)
+    if browser_auth_notice:
+        st.info(browser_auth_notice)
     login_failure = st.session_state.pop(f"login_failure_notice_{portal}", None)
     if login_failure and section == "Sign in":
         st.error(login_failure)
 
     if section == "Sign in":
-        with st.form("portal_login"):
-            email = st.text_input("Email address", key=f"login_email_{portal}", autocomplete="username")
-            password = st.text_input("Password", key=f"login_password_{portal}", type="password", autocomplete="current-password")
-            mfa = st.text_input("Authenticator or recovery code", key="login_mfa_Administrator", type="password", max_chars=24) if portal == "Administrator" else None
-            submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
-        if submitted:
-            try:
-                response = requests.post(f"{API_BASE}/users/login", json={"email": email.strip(), "password": password, "mfa_code": mfa or None}, timeout=15)
-                if response.status_code == 401:
-                    st.session_state[f"login_failure_notice_{portal}"] = login_failure_message(portal)
-                    st.session_state[f"_clear_login_credentials_{portal}"] = True
-                    st.rerun()
-                elif not response.ok:
-                    st.error("Sign-in could not be completed. Check your account status and try again.")
+        auth_result = browser_auth("login", portal=portal, key=f"browser-login-{portal}")
+        if isinstance(auth_result, dict) and auth_result.get("kind") == "authenticated":
+            access = auth_result.get("access_token")
+            if auth_result.get("role") != expected_role or not isinstance(access, str) or not access:
+                st.error("The authentication service returned an invalid session.")
+            else:
+                clear_private_session()
+                st.session_state["access_token"] = access
+                st.session_state["token"] = access
+                try:
+                    profile_response = requests.get(
+                        f"{API_BASE}/users/me",
+                        headers={"Authorization": f"Bearer {access}"},
+                        timeout=10,
+                    )
+                    if not profile_response.ok:
+                        raise ValueError("profile verification failed")
+                    user = profile_response.json()
+                except (requests.RequestException, ValueError):
+                    st.session_state["selected_portal"] = portal
+                    st.warning("Sign-in succeeded, but ResQNet could not verify the account profile. Retry in a moment.")
+                    if st.button("Retry account verification", key=f"retry_profile_{portal}"):
+                        st.rerun()
                 else:
-                    pair = response.json()
-                    access = pair.get("access_token")
-                    if not access or not pair.get("refresh_token"):
-                        st.error("The authentication service returned an incomplete session.")
+                    if normalize_public_role(user.get("role")) != expected_role:
+                        st.session_state["browser_logout_portal"] = portal
+                        st.session_state["browser_logout_epoch"] = st.session_state.get("browser_logout_epoch", 0) + 1
+                        st.error("This account belongs to a different portal. Choose its matching portal to sign in.")
+                        st.rerun()
                     else:
-                        profile_response = requests.get(f"{API_BASE}/users/me", headers={"Authorization": f"Bearer {access}"}, timeout=10)
-                        if not profile_response.ok:
-                            st.error("Could not verify the account role. Please sign in again.")
-                        else:
-                            user = profile_response.json()
-                            actual_role = normalize_public_role(user.get("role"))
-                            if actual_role != expected_role:
-                                try:
-                                    requests.post(f"{API_BASE}/auth/logout", headers={"Authorization": f"Bearer {access}"}, timeout=5)
-                                except requests.RequestException:
-                                    pass
-                                st.error("This account belongs to a different portal. Choose its matching portal to sign in.")
-                            else:
-                                clear_private_session()
-                                st.session_state["access_token"] = access
-                                st.session_state["refresh_token"] = pair["refresh_token"]
-                                st.session_state["token"] = access
-                                st.session_state["user"] = user
-                                st.session_state["authenticated_user_id"] = user.get("id")
-                                st.session_state["selected_portal"] = None
-                                st.rerun()
-            except (requests.RequestException, ValueError):
-                st.error("ResQNet is temporarily unavailable. Check your connection and try again.")
+                        st.session_state["user"] = user
+                        st.session_state["authenticated_user_id"] = user.get("id")
+                        st.session_state["selected_portal"] = None
+                        st.session_state["browser_auth_restore_epoch"] = st.session_state.get("browser_auth_restore_epoch", 0) + 1
+                        st.rerun()
         with st.expander("Forgot password?"):
             with st.form("password_recovery_request"):
                 recovery_email = st.text_input("Account email", key=f"recovery_request_email_{portal}")
@@ -300,24 +301,106 @@ def _authenticated_app(user: dict) -> None:
     st.sidebar.divider()
     st.sidebar.caption("AI recommendations are advisory. Resource allocation requires authorized human approval.")
     if st.sidebar.button("Sign out", width="stretch", type="secondary"):
-        access = st.session_state.get("access_token") or st.session_state.get("token")
-        if access:
-            try:
-                requests.post(f"{API_BASE}/auth/logout", headers={"Authorization": f"Bearer {access}"}, timeout=6)
-            except requests.RequestException:
-                pass
-        clear_private_session()
-        return_to_portal_sign_in(st.session_state, portal)
+        st.session_state["browser_logout_portal"] = portal
+        st.session_state["browser_logout_epoch"] = st.session_state.get("browser_logout_epoch", 0) + 1
         st.rerun()
     from components.portal_views import render_portal_view
     render_portal_view(role, page, user)
+
+
+def _install_browser_session(result: dict) -> bool | None:
+    portal = BROWSER_PORTAL_LABELS.get(str(result.get("portal", "")).lower())
+    access = result.get("access_token")
+    expected_role = PORTALS.get(portal, (None, None))[0]
+    if not expected_role or result.get("role") != expected_role or not isinstance(access, str) or not access:
+        return False
+    st.session_state["access_token"] = access
+    st.session_state["token"] = access
+    try:
+        response = requests.get(
+            f"{API_BASE}/users/me",
+            headers={"Authorization": f"Bearer {access}"},
+            timeout=10,
+        )
+        if response.status_code == 401:
+            return False
+        if not response.ok:
+            return None
+        user = response.json()
+    except requests.RequestException:
+        return None
+    except ValueError:
+        return False
+    if normalize_public_role(user.get("role")) != expected_role:
+        return False
+    st.session_state["user"] = user
+    st.session_state["authenticated_user_id"] = user.get("id")
+    st.session_state["selected_portal"] = None
+    return True
+
+
+def _browser_session_bootstrap() -> None:
+    """Restore before page routing, including direct Streamlit page reloads."""
+    if st.session_state.get("browser_logout_portal") in PORTALS:
+        return
+    epoch = st.session_state.get("browser_auth_restore_epoch", 0)
+    result = browser_auth("restore", key=f"browser-session-restore-{epoch}")
+    if not isinstance(result, dict):
+        return
+    kind = result.get("kind")
+    portal = str(result.get("portal", "")).lower()
+    portal_label = BROWSER_PORTAL_LABELS.get(portal)
+    if kind == "authenticated":
+        current_access = st.session_state.get("access_token") or st.session_state.get("token")
+        if result.get("access_token") == current_access:
+            return
+        installed = _install_browser_session(result)
+        if installed is True or installed is None:
+            return
+        clear_private_session()
+        if portal_label:
+            st.session_state["browser_logout_portal"] = portal_label
+            st.session_state["browser_auth_notice"] = "The restored session could not be verified. Sign in again."
+        return
+    if kind in {"expired", "unavailable"} and portal_label:
+        if kind == "expired":
+            clear_private_session()
+        st.session_state["selected_portal"] = portal_label
+        st.session_state["browser_auth_notice"] = (
+            "Your sign-in expired. Sign in again to continue."
+            if kind == "expired"
+            else "ResQNet could not restore your session just now. Retry or sign in again."
+        )
+
+
+def _finish_browser_logout() -> None:
+    portal = st.session_state.get("browser_logout_portal")
+    if portal not in PORTALS:
+        return
+    epoch = st.session_state.get("browser_logout_epoch", 0)
+    result = browser_auth("logout", portal=portal, key=f"browser-logout-{epoch}")
+    if isinstance(result, dict) and result.get("kind") == "logged_out":
+        home_page = st.session_state.get("_resqnet_home_page")
+        clear_private_session()
+        st.session_state["selected_portal"] = portal
+        if home_page is not None:
+            st.switch_page(home_page)
+            st.stop()
+        st.rerun()
+    if isinstance(result, dict) and result.get("kind") == "logout_unavailable":
+        st.error("ResQNet could not securely sign out. Retry once the connection is available.")
+        if st.button("Retry sign out", key="retry_browser_sign_out"):
+            st.session_state["browser_logout_epoch"] = epoch + 1
+            st.rerun()
+    else:
+        st.info("Signing out securely…")
+    st.stop()
 
 
 def main() -> None:
     apply_auth_transition(st.session_state)
     st.session_state.setdefault("token", None)
     st.session_state.setdefault("access_token", None)
-    st.session_state.setdefault("refresh_token", None)
     st.session_state.setdefault("user", None)
     token = st.session_state.get("access_token") or st.session_state.get("token")
     if token:
@@ -348,4 +431,7 @@ _registered_pages = [_home_page]
 _page_dir = Path(__file__).resolve().parent / "pages"
 for _page_file in sorted(_page_dir.glob("*.py")):
     _registered_pages.append(st.Page(str(_page_file), title=_page_file.stem.split("_", 1)[-1].replace("_", " ")))
+_browser_session_bootstrap()
+if st.session_state.get("browser_logout_portal") in PORTALS:
+    _finish_browser_logout()
 run_navigation_safely(st.navigation(_registered_pages, position="hidden"))

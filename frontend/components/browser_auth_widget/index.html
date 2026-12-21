@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root { color-scheme: light; font: 15px system-ui, sans-serif; color: #102447; }
+    body { margin: 0; padding: 2px; }
+    form { display: grid; gap: 10px; }
+    label { display: grid; gap: 4px; font-weight: 600; }
+    input { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid #9aadc2; border-radius: 8px; font: inherit; }
+    button { padding: 11px 14px; border: 0; border-radius: 8px; background: #1459a6; color: white; font: inherit; font-weight: 650; cursor: pointer; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #f28b19; outline-offset: 2px; }
+    button:disabled { opacity: .65; cursor: wait; }
+    [role=status] { margin: 0; color: #364b64; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const root = document.getElementById("root");
+    const allowedPortals = new Set(["citizen", "volunteer", "ngo", "admin"]);
+    let lastRender = "";
+    let logoutStarted = false;
+    let activePortal = "";
+    let refreshTimer = null;
+    const parentOrigin = window.location.origin;
+    const send = (value) => window.parent.postMessage(
+      {isStreamlitMessage: true, type: "streamlit:setComponentValue", value}, parentOrigin
+    );
+    const apiBase = (value) => {
+      try {
+        const url = new URL(value);
+        if (!["http:", "https:"].includes(url.protocol)) return null;
+        if (window.location.protocol === "https:" && url.protocol !== "https:" &&
+            !["localhost", "127.0.0.1", "::1"].includes(url.hostname)) return null;
+        return url.toString().replace(/\/$/, "");
+      } catch (_) { return null; }
+    };
+    const endpoint = (base, portal, action) =>
+      base + "/auth/browser/" + encodeURIComponent(portal) + "/" + action;
+    const refreshRequest = async (base, portal) => {
+      const request = () => fetch(endpoint(base, portal, "refresh"), {
+        method: "POST", credentials: "include", cache: "no-store"
+      });
+      if (navigator.locks?.request) {
+        return navigator.locks.request("resqnet-auth-refresh-" + portal, request);
+      }
+      return request();
+    };
+    const startRefreshMonitor = (base, portal, expiresIn) => {
+      if (refreshTimer !== null) clearInterval(refreshTimer);
+      const interval = Math.max(60, Math.min(600, Math.floor(Number(expiresIn || 1800) * 0.6)));
+      refreshTimer = setInterval(async () => {
+        try {
+          const response = await refreshRequest(base, portal);
+          if (response.status === 401) {
+            sessionStorage.removeItem("resqnet_portal_hint");
+            if (refreshTimer !== null) clearInterval(refreshTimer);
+            refreshTimer = null;
+            activePortal = "";
+            send({kind: "expired", portal});
+            return;
+          }
+          if (!response.ok) return;
+          const result = await response.json();
+          if (typeof result?.access_token === "string" && result.role === portalRole(portal)) {
+            send({kind: "authenticated", portal, access_token: result.access_token, role: result.role});
+          }
+        } catch (_) { /* Keep the current access session through transient outages. */ }
+      }, interval * 1000);
+    };
+    const safeLoginMessage = (status) => {
+      if (status === 401) return "The email, password, or Administrator authenticator code was not accepted.";
+      if (status === 403) return "This account belongs to a different portal or needs the required Administrator security setup.";
+      if (status === 429) return "Too many sign-in attempts. Wait before trying again.";
+      return "Sign-in is temporarily unavailable. Try again.";
+    };
+    const renderLogin = (portal, base) => {
+      root.replaceChildren();
+      const form = document.createElement("form");
+      form.setAttribute("aria-label", portal === "admin" ? "Administrator sign in" : portal + " sign in");
+      const makeField = (labelText, name, type, autocomplete) => {
+        const label = document.createElement("label");
+        label.textContent = labelText;
+        const input = document.createElement("input");
+        input.name = name;
+        input.type = type;
+        input.autocomplete = autocomplete;
+        input.required = true;
+        if (name === "email") input.inputMode = "email";
+        if (name === "mfa_code") input.maxLength = 20;
+        label.appendChild(input);
+        form.appendChild(label);
+        return input;
+      };
+      const email = makeField("Email address", "email", "email", "username");
+      const password = makeField("Password", "password", "password", "current-password");
+      let mfa = null;
+      if (portal === "admin") {
+        mfa = makeField("Authenticator or recovery code", "mfa_code", "password", "one-time-code");
+      }
+      const button = document.createElement("button");
+      button.type = "submit";
+      button.textContent = "Sign in";
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      form.append(button, status);
+      root.appendChild(form);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        button.disabled = true;
+        status.textContent = "Verifying your sign-in...";
+        const body = {email: email.value.trim(), password: password.value};
+        if (mfa) body.mfa_code = mfa.value;
+        try {
+          const response = await fetch(endpoint(base, portal, "login"), {
+            method: "POST", credentials: "include", cache: "no-store",
+            headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+          });
+          password.value = "";
+          if (mfa) mfa.value = "";
+          if (!response.ok) {
+            status.textContent = safeLoginMessage(response.status);
+            button.disabled = false;
+            return;
+          }
+          const result = await response.json();
+          if (!result || typeof result.access_token !== "string" ||
+              result.role !== portalRole(portal)) {
+            status.textContent = "The sign-in service returned an invalid session.";
+            button.disabled = false;
+            return;
+          }
+          // This is an untrusted, non-secret routing hint. No token or other
+          // credential is written to localStorage or sessionStorage.
+          sessionStorage.setItem("resqnet_portal_hint", portal);
+          send({kind: "authenticated", portal, access_token: result.access_token, role: result.role});
+          activePortal = portal;
+          startRefreshMonitor(base, portal, result.expires_in);
+          status.textContent = "Signed in.";
+        } catch (_) {
+          password.value = "";
+          if (mfa) mfa.value = "";
+          status.textContent = "ResQNet is temporarily unavailable. Try again.";
+          button.disabled = false;
+        }
+      });
+      email.focus();
+    };
+    const portalRole = (portal) => ({
+      citizen: "CITIZEN", volunteer: "VOLUNTEER", ngo: "NGO", admin: "ADMIN"
+    })[portal];
+    const handleRender = async (args) => {
+      const mode = String(args.mode || "restore");
+      const portal = String(args.portal || "").toLowerCase();
+      const base = apiBase(args.api_base);
+      if (!base) {
+        root.textContent = mode === "login" ? "Browser authentication URL is unavailable." : "";
+        return;
+      }
+      if (mode === "login" && allowedPortals.has(portal)) {
+        const signature = mode + ":" + portal;
+        if (lastRender !== signature) renderLogin(portal, base);
+        lastRender = signature;
+        return;
+      }
+      if (mode === "restore") {
+        const hint = (sessionStorage.getItem("resqnet_portal_hint") || "").toLowerCase();
+        if (!allowedPortals.has(hint)) {
+          if (refreshTimer !== null) clearInterval(refreshTimer);
+          refreshTimer = null;
+          activePortal = "";
+          return;
+        }
+        if (activePortal === hint) return;
+        activePortal = hint;
+        try {
+          const response = await refreshRequest(base, hint);
+          if (!response.ok) {
+            if (response.status >= 500 || response.status === 429) {
+              send({kind: "unavailable", portal: hint});
+              activePortal = "";
+              return;
+            }
+            sessionStorage.removeItem("resqnet_portal_hint");
+            send({kind: "expired", portal: hint});
+            activePortal = "";
+            return;
+          }
+          const result = await response.json();
+          if (!result || typeof result.access_token !== "string" ||
+              result.role !== portalRole(hint)) {
+            sessionStorage.removeItem("resqnet_portal_hint");
+            send({kind: "expired", portal: hint});
+            activePortal = "";
+            return;
+          }
+          send({kind: "authenticated", portal: hint, access_token: result.access_token, role: result.role});
+          startRefreshMonitor(base, hint, result.expires_in);
+        } catch (_) {
+          activePortal = "";
+          send({kind: "unavailable", portal: hint});
+        }
+        return;
+      }
+      if (mode === "logout" && allowedPortals.has(portal) && !logoutStarted) {
+        logoutStarted = true;
+        try {
+          const sendLogout = () => fetch(endpoint(base, portal, "logout"), {
+            method: "POST", credentials: "include", cache: "no-store"
+          });
+          // Serialize logout with refreshes from other tabs. Otherwise a
+          // concurrent refresh can rotate the cookie after logout has revoked
+          // the previous token, leaving the shared browser session active.
+          const response = navigator.locks?.request
+            ? await navigator.locks.request("resqnet-auth-refresh-" + portal, sendLogout)
+            : await sendLogout();
+          if (!response.ok) throw new Error("logout failed");
+          sessionStorage.removeItem("resqnet_portal_hint");
+          if (refreshTimer !== null) clearInterval(refreshTimer);
+          refreshTimer = null;
+          activePortal = "";
+          send({kind: "logged_out", portal});
+        } catch (_) {
+          logoutStarted = false;
+          send({kind: "logout_unavailable", portal});
+        }
+      }
+    };
+    window.addEventListener("message", (event) => {
+      if (event.source !== window.parent || event.data?.type !== "streamlit:render") return;
+      handleRender(event.data.args || {});
+    });
+    window.parent.postMessage({isStreamlitMessage: true, type: "streamlit:componentReady", apiVersion: 1}, parentOrigin);
+    window.parent.postMessage({isStreamlitMessage: true, type: "streamlit:setFrameHeight", height: 1}, parentOrigin);
+  </script>
+</body>
+</html>

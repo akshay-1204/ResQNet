@@ -1,0 +1,68 @@
+from pathlib import Path
+import re
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+FRONTEND = ROOT / "frontend"
+if str(FRONTEND) not in sys.path:
+    sys.path.insert(0, str(FRONTEND))
+import components.browser_auth as browser_auth_module
+from app.core.browser_auth import browser_auth_origins, refresh_cookie_path
+WIDGET = ROOT / "frontend" / "components" / "browser_auth_widget" / "index.html"
+FRONTEND_APP = ROOT / "frontend" / "app.py"
+API_CLIENT = ROOT / "frontend" / "services" / "api_client.py"
+
+
+def test_browser_component_uses_only_a_nonsecret_per_tab_role_hint():
+    source = WIDGET.read_text(encoding="utf-8")
+    assert not re.search(r"\blocalStorage\.(?:setItem|getItem)", source)
+    assert 'sessionStorage.setItem("resqnet_portal_hint", portal)' in source
+    assert not re.search(
+        r"sessionStorage\.(?:setItem|getItem)\([^\n]*(?:access_token|refresh_token|password|mfa)",
+        source,
+        re.IGNORECASE,
+    )
+    assert "credentials: \"include\"" in source
+    assert "navigator.locks" in source
+
+
+def test_browser_logout_serializes_with_same_role_refreshes_across_tabs():
+    source = WIDGET.read_text(encoding="utf-8")
+    assert 'navigator.locks.request("resqnet-auth-refresh-" + portal, sendLogout)' in source
+
+
+def test_streamlit_keeps_access_tokens_server_side_and_no_refresh_token():
+    app_source = FRONTEND_APP.read_text(encoding="utf-8")
+    client_source = API_CLIENT.read_text(encoding="utf-8")
+    assert 'st.session_state["refresh_token"]' not in app_source
+    assert 'st.session_state["refresh_token"]' not in client_source
+    assert 'st.session_state["access_token"] = access' in app_source
+
+
+def test_browser_component_protocol_is_versioned_and_sends_to_its_parent_origin():
+    source = WIDGET.read_text(encoding="utf-8")
+    assert 'type: "streamlit:componentReady", apiVersion: 1' in source
+    assert 'window.location.origin' in source
+    assert 'type: "streamlit:setComponentValue"' in source
+
+
+def test_administrator_portal_uses_the_admin_cookie_route(monkeypatch):
+    monkeypatch.setattr(browser_auth_module, "_browser_auth_component", lambda **kwargs: kwargs)
+    result = browser_auth_module.browser_auth("login", portal="Administrator", key="synthetic-key")
+    assert result["portal"] == "admin"
+
+
+def test_browser_auth_configuration_fails_closed_for_production_and_wildcard_origins(monkeypatch):
+    monkeypatch.setenv("RESQNET_ENVIRONMENT", "production")
+    monkeypatch.delenv("RESQNET_FRONTEND_ORIGINS", raising=False)
+    assert browser_auth_origins() == ()
+    monkeypatch.setenv("RESQNET_FRONTEND_ORIGINS", "https://*.example.test,https://trusted.example.test")
+    assert browser_auth_origins() == ("https://trusted.example.test",)
+
+
+def test_cookie_path_rejects_unsafe_configuration(monkeypatch):
+    monkeypatch.setenv("RESQNET_BROWSER_AUTH_COOKIE_PATH", "/api//auth/browser")
+    with pytest.raises(RuntimeError):
+        refresh_cookie_path()
