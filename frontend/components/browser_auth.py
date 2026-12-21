@@ -20,6 +20,15 @@ _PORTAL_KEYS = {
 }
 
 
+def account_changed(previous_user_id, restored_user_id) -> bool:
+    """Whether a verified restore belongs to a different signed-in account."""
+    return (
+        previous_user_id is not None
+        and restored_user_id is not None
+        and str(previous_user_id) != str(restored_user_id)
+    )
+
+
 def browser_auth(mode: str, *, portal: str | None = None, key: str):
     """Render the small browser bridge; never pass refresh credentials to it.
 

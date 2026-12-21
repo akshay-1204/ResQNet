@@ -111,12 +111,22 @@ def test_explicit_logout_revokes_only_the_matching_current_refresh_session():
     assert db.commits == 1
 
 
-def test_logout_rejects_stale_or_invalid_refresh_token_without_changing_session():
+def test_logout_revokes_session_when_cookie_is_stale_after_concurrent_rotation():
     current = _refresh()
-    rotated = _refresh()
+    stale = _refresh()
     session = _session(current)
     db = _DB({AuthSession: session})
-    assert revoke_refresh_session(db, rotated) is False
+    # The token is still a signed token for the same user/session but its
+    # digest no longer matches after another tab rotated the session.
+    assert revoke_refresh_session(db, stale) is True
+    assert session.revoked_at is not None
+    assert db.commits == 1
+
+
+def test_logout_rejects_invalid_refresh_token_without_changing_session():
+    current = _refresh()
+    session = _session(current)
+    db = _DB({AuthSession: session})
     assert revoke_refresh_session(db, "not-a-token") is False
     assert session.revoked_at is None
     assert db.commits == 0

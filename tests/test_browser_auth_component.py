@@ -9,6 +9,7 @@ FRONTEND = ROOT / "frontend"
 if str(FRONTEND) not in sys.path:
     sys.path.insert(0, str(FRONTEND))
 import components.browser_auth as browser_auth_module
+from components.browser_auth import account_changed
 from app.core.browser_auth import browser_auth_origins, refresh_cookie_path
 WIDGET = ROOT / "frontend" / "components" / "browser_auth_widget" / "index.html"
 FRONTEND_APP = ROOT / "frontend" / "app.py"
@@ -33,6 +34,11 @@ def test_browser_logout_serializes_with_same_role_refreshes_across_tabs():
     assert 'navigator.locks.request("resqnet-auth-refresh-" + portal, sendLogout)' in source
 
 
+def test_login_component_sets_a_usable_role_specific_frame_height():
+    source = WIDGET.read_text(encoding="utf-8")
+    assert f'setFrameHeight(portal === "admin" ? 260 : 190)' in source
+
+
 def test_streamlit_keeps_access_tokens_server_side_and_no_refresh_token():
     app_source = FRONTEND_APP.read_text(encoding="utf-8")
     client_source = API_CLIENT.read_text(encoding="utf-8")
@@ -52,6 +58,14 @@ def test_administrator_portal_uses_the_admin_cookie_route(monkeypatch):
     monkeypatch.setattr(browser_auth_module, "_browser_auth_component", lambda **kwargs: kwargs)
     result = browser_auth_module.browser_auth("login", portal="Administrator", key="synthetic-key")
     assert result["portal"] == "admin"
+
+
+@pytest.mark.parametrize(
+    ("previous", "restored", "changed"),
+    [(101, 101, False), (101, 202, True), (None, 202, False), (101, None, False)],
+)
+def test_account_change_detection_clears_only_verified_different_accounts(previous, restored, changed):
+    assert account_changed(previous, restored) is changed
 
 
 def test_browser_auth_configuration_fails_closed_for_production_and_wildcard_origins(monkeypatch):

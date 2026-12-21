@@ -109,9 +109,10 @@ def refresh_token_pair(db: Session, raw_token: str) -> dict:
 def revoke_refresh_session(db: Session, raw_token: str) -> bool:
     """Revoke the session represented by a valid refresh token, if present.
 
-    Invalid, expired, or already-rotated cookies are deliberately treated as
-    no-ops so browser logout can always clear its cookie without disclosing
-    whether a session still exists.
+    Logout accepts a correctly signed refresh token for the same user/session
+    even when a concurrent refresh has already rotated its digest. This lets
+    logout revoke the session after a refresh race. Invalid, expired, revoked,
+    or user/session-mismatched tokens remain no-ops.
     """
     try:
         claims = decode_access_token(raw_token)
@@ -128,7 +129,6 @@ def revoke_refresh_session(db: Session, raw_token: str) -> bool:
         or session.user_id != user_id
         or session.revoked_at is not None
         or session.expires_at <= datetime.now(timezone.utc)
-        or not verify_purpose_secret_digest("auth-session", raw_token, session.token_digest)
     ):
         return False
     session.revoked_at = datetime.now(timezone.utc)

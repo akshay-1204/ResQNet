@@ -28,6 +28,9 @@
     const send = (value) => window.parent.postMessage(
       {isStreamlitMessage: true, type: "streamlit:setComponentValue", value}, parentOrigin
     );
+    const setFrameHeight = (height) => window.parent.postMessage(
+      {isStreamlitMessage: true, type: "streamlit:setFrameHeight", height}, parentOrigin
+    );
     const apiBase = (value) => {
       try {
         const url = new URL(value);
@@ -163,6 +166,7 @@
       if (mode === "login" && allowedPortals.has(portal)) {
         const signature = mode + ":" + portal;
         if (lastRender !== signature) renderLogin(portal, base);
+        setFrameHeight(portal === "admin" ? 260 : 190);
         lastRender = signature;
         return;
       }
@@ -234,7 +238,7 @@
       handleRender(event.data.args || {});
     });
     window.parent.postMessage({isStreamlitMessage: true, type: "streamlit:componentReady", apiVersion: 1}, parentOrigin);
-    window.parent.postMessage({isStreamlitMessage: true, type: "streamlit:setFrameHeight", height: 1}, parentOrigin);
+    setFrameHeight(1);
   </script>
 </body>
 </html>

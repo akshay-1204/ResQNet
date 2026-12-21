@@ -7,7 +7,7 @@ import requests
 import streamlit as st
 
 from components.portal_access import normalize_public_role, pages_for_role, portal_for_role
-from components.browser_auth import browser_auth
+from components.browser_auth import account_changed, browser_auth
 from components.auth_navigation import (
     apply_auth_transition,
     auth_sections,
@@ -314,8 +314,6 @@ def _install_browser_session(result: dict) -> bool | None:
     expected_role = PORTALS.get(portal, (None, None))[0]
     if not expected_role or result.get("role") != expected_role or not isinstance(access, str) or not access:
         return False
-    st.session_state["access_token"] = access
-    st.session_state["token"] = access
     try:
         response = requests.get(
             f"{API_BASE}/users/me",
@@ -333,8 +331,17 @@ def _install_browser_session(result: dict) -> bool | None:
         return False
     if normalize_public_role(user.get("role")) != expected_role:
         return False
+    previous_user_id = st.session_state.get("authenticated_user_id")
+    restored_user_id = user.get("id")
+    if account_changed(previous_user_id, restored_user_id):
+        # A different account signed into this role in another tab and rotated
+        # the shared role cookie. Do not carry one account's private UI state
+        # into the newly restored account.
+        clear_private_session()
+    st.session_state["access_token"] = access
+    st.session_state["token"] = access
     st.session_state["user"] = user
-    st.session_state["authenticated_user_id"] = user.get("id")
+    st.session_state["authenticated_user_id"] = restored_user_id
     st.session_state["selected_portal"] = None
     return True
 
