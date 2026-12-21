@@ -2376,3 +2376,32 @@ controls. Existing chat configuration and 2048-dimensional vector storage remain
 unchanged. These changes are under isolated acceptance testing in this branch; do not
 describe them as production or hosted-CI accepted until the integrated suite and
 GitHub Actions complete successfully.
+
+### Gemini batch REST compatibility correction — 2026-12-21
+
+The reported AWS probe classified the Gemini response as `INVALID_EMBEDDING_DIMENSIONS`.
+The request builder had placed `taskType` and `outputDimensionality` under
+`embedContentConfig`; it now places both fields directly on each `batchEmbedContents`
+request while retaining `gemini-embedding-001`, 2048 dimensions, and distinct
+`RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY` tasks. The official Gemini embedding API
+documents `batchEmbedContents`, the retrieval task types, and output dimensionality:
+https://ai.google.dev/api/embeddings. No live provider request was made, so Gemini
+cloud recovery remains unverified.
+
+Dimension errors now carry only expected and actual vector lengths into health output;
+vector values, credentials, and input text are not included. Malformed response shapes
+and malformed JSON are classified as `INVALID_PROVIDER_REQUEST`. Added mocked tests
+assert the actual outgoing JSON and reject empty, wrong-sized, zero, non-finite, and
+malformed responses. NVIDIA configuration and vector-space behavior were not changed.
+
+Verification in this checkout: 24 test cases in `tests/test_embedding_provider.py`
+reached pytest's `[100%]` marker with the NVIDIA compatibility test excluded, but
+pytest did not exit cleanly and was interrupted after the completed test output. A
+full embedding-module run reached the NVIDIA compatibility test, which could not
+import the missing `langchain` package in the available system Python; no provider
+call was made. The checkout has no project
+`.venv`, and no verified disposable PostgreSQL test target is available here. Thus the
+complete module and full regression suite are not accepted as passing; database-backed
+tests and live Gemini/NVIDIA checks remain unrun. Static syntax and diff checks are
+recorded separately in the task report. No database, AWS resource, or production
+configuration was touched.

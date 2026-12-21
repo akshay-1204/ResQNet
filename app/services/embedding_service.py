@@ -36,8 +36,17 @@ class EmbeddingProfile:
 
 
 class EmbeddingProviderError(ValueError):
-    def __init__(self, category: str, safe_message: str | None = None):
+    def __init__(
+        self,
+        category: str,
+        safe_message: str | None = None,
+        *,
+        expected_dimensions: int | None = None,
+        actual_dimensions: int | None = None,
+    ):
         self.category = category if category in _SAFE_CATEGORIES else "PROVIDER_FAILURE"
+        self.expected_dimensions = expected_dimensions
+        self.actual_dimensions = actual_dimensions
         super().__init__(safe_message or self.category)
 
 
@@ -154,7 +163,13 @@ def validate_embedding(vector: Any, dimensions: int = EMBEDDING_DIMENSION) -> li
     if not isinstance(vector, (list, tuple)):
         raise EmbeddingProviderError("INVALID_EMBEDDING_DIMENSIONS", "Embedding dimensions must be a numeric vector")
     if len(vector) != dimensions:
-        raise EmbeddingProviderError("INVALID_EMBEDDING_DIMENSIONS", f"Embedding dimensions must be {dimensions}")
+        actual = len(vector)
+        raise EmbeddingProviderError(
+            "INVALID_EMBEDDING_DIMENSIONS",
+            f"Embedding dimensions mismatch: expected {dimensions}, received {actual}",
+            expected_dimensions=dimensions,
+            actual_dimensions=actual,
+        )
     if any(isinstance(v, bool) or not isinstance(v, Real) or not math.isfinite(v) for v in vector):
         raise EmbeddingProviderError("INVALID_EMBEDDING_DIMENSIONS", "Embedding values must be finite numbers")
     if not any(vector):
@@ -174,10 +189,8 @@ def _gemini_embed(texts: list[str], profile: EmbeddingProfile, task_type: str) -
     requests_body = [{
         "model": f"models/{profile.model}",
         "content": {"parts": [{"text": text}]},
-        "embedContentConfig": {
-            "taskType": task_type,
-            "outputDimensionality": profile.dimensions,
-        },
+        "taskType": task_type,
+        "outputDimensionality": profile.dimensions,
     } for text in texts]
 
     def call():
@@ -187,7 +200,10 @@ def _gemini_embed(texts: list[str], profile: EmbeddingProfile, task_type: str) -
             json={"requests": requests_body}, timeout=_timeout(),
         )
         response.raise_for_status()
-        return response.json()
+        try:
+            return response.json()
+        except (ValueError, TypeError):
+            raise EmbeddingProviderError("INVALID_PROVIDER_REQUEST") from None
 
     payload = _call_with_retry(call)
     rows = payload.get("embeddings") if isinstance(payload, dict) else None
@@ -242,9 +258,17 @@ def provider_health(db=None, *, probe: bool = False) -> dict[str, object]:
         profile = locals().get("profile")
         if profile is None:
             profile = EmbeddingProfile("NVIDIA", DEFAULT_NVIDIA_MODEL, EMBEDDING_DIMENSION)
+        dimension_diagnostic = {
+            "expected_dimensions": exc.expected_dimensions,
+            "actual_dimensions": exc.actual_dimensions,
+        }
     except Exception:
         category = "PROVIDER_FAILURE"
         profile = locals().get("profile") or EmbeddingProfile("NVIDIA", DEFAULT_NVIDIA_MODEL, EMBEDDING_DIMENSION)
+        dimension_diagnostic = {}
+    else:
+        dimension_diagnostic = {}
     return {"status": "HEALTHY" if category == "HEALTHY" else ("DEGRADED" if category not in {"CONFIGURED"} else "CONFIGURED"),
             "category": category, "provider": profile.provider, "model": profile.model,
-            "dimensions": profile.dimensions, "probe_performed": bool(probe)}
+            "dimensions": profile.dimensions, "probe_performed": bool(probe),
+            **{key: value for key, value in dimension_diagnostic.items() if value is not None}}
