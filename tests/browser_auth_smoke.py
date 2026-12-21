@@ -204,6 +204,40 @@ async def _open_sidebar(page):
     await sidebar.wait_for(state="visible", timeout=10000)
 
 
+async def _hard_refresh(page, portal: str) -> None:
+    statuses = []
+
+    def remember_response(response):
+        if f"/auth/browser/{portal}/refresh" in response.url:
+            statuses.append(response.status)
+
+    page.on("response", remember_response)
+    try:
+        hint = await page.evaluate("() => sessionStorage.getItem('resqnet_portal_hint')")
+        if hint != portal:
+            raise AssertionError("The non-secret per-tab portal hint was not retained for refresh")
+        await page.reload(wait_until="domcontentloaded")
+        role_pill = page.locator(".rq-role-pill").filter(has_text=f"{PORTALS[portal][1]} workspace")
+        try:
+            await role_pill.wait_for(timeout=60000)
+        except Exception:
+            if 401 in statuses:
+                category = "refresh_rejected"
+            elif 409 in statuses:
+                category = "concurrent_refresh_conflict"
+            elif not statuses:
+                category = "refresh_not_observed"
+            else:
+                category = "role_workspace_not_rendered"
+            raise AssertionError(
+                f"Browser refresh restoration failed; category={category}; response_statuses={statuses}"
+            ) from None
+        if not statuses or statuses[-1] != 200:
+            raise AssertionError("Browser workspace rendered without a successful session refresh")
+    finally:
+        page.remove_listener("response", remember_response)
+
+
 async def _assert_refresh_rejected(browser, portal: str, token: str, *, expired: bool = False):
     context = await browser.new_context()
     page = await context.new_page()
@@ -295,8 +329,7 @@ async def run_browser_checks() -> None:
             if re.search(r"access_token|refresh_token|CI-Browser-Synthetic-Only", storage["local"] + storage["session"], re.I):
                 raise AssertionError("Browser storage contains an authentication credential")
 
-            await page.reload(wait_until="domcontentloaded")
-            await page.locator(".rq-role-pill").filter(has_text=f"{PORTALS[portal][1]} workspace").wait_for(timeout=30000)
+            await _hard_refresh(page, portal)
             await _assert_session_cookie(context, portal)
             print(f"BROWSER_HARD_REFRESH_{portal.upper()}=PASS")
             pages[portal] = (page, cookie_value, access_token)
