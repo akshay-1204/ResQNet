@@ -1,8 +1,9 @@
 # ResQNet / ResQAI
 
-ResQNet is a local disaster-relief coordination application with a FastAPI backend,
-a Streamlit interface, PostgreSQL/pgvector storage, and a LangGraph-based AI
-Supervisor. AI recommendations require authorized human review before allocation.
+ResQNet is a disaster-relief coordination demo and local development project with
+a FastAPI backend, a Streamlit interface, PostgreSQL/pgvector storage, and a
+LangGraph-based AI Supervisor. AI recommendations require authorized human review
+before allocation.
 
 ## Platform overview
 
@@ -27,10 +28,22 @@ accounts, operational records and pgvector-backed knowledge-base content.
 
 ### Verification status and limitations
 
-- **Local Docker smoke deployment — verified:** the API and Streamlit
-  containers became healthy, the 12 current Alembic revisions applied to a
-  dedicated smoke database, and browser access was checked. Docker is a local
-  smoke configuration; AWS deployment has not been performed.
+- **Local Docker smoke deployment — owner-verified earlier:** the API and
+  Streamlit containers became healthy, the then-current 12 migrations applied
+  to a dedicated smoke database, and browser access was checked. This was not a
+  smoke run of the current 13-revision source. Current migration acceptance is
+  from the isolated hosted CI service below. The local Compose file is not the
+  cloud deployment manifest.
+- **AWS public deployment — owner-reported:** the application is deployed at
+  [resqnet-india.duckdns.org](https://resqnet-india.duckdns.org). The reported
+  deployment revision, `92fc145f324c7908924513e8c6cd8b26eab5de7f`, is the
+  current public `master` commit. The public host did not resolve from the
+  verification environment, so live availability and runtime revision were
+  not independently confirmed here.
+- **Hosted regression CI — verified:** the post-merge master run completed
+  **247 passed, 13 skipped, 0 failed**. The skips are private QA-runner checks
+  whose runner is not in the public repository. CI includes isolated PostgreSQL
+  migration and embedding-provider acceptance checks.
 - **Critical operational lifecycle — verified in isolated synthetic QA:** a
   synthetic request completed approval, reservation, responder assignment,
   dispatch and delivery reconciliation using QA-only data and captured
@@ -42,13 +55,33 @@ accounts, operational records and pgvector-backed knowledge-base content.
   disaster guidance.
 - **External services — limited:** live provider integrations have been checked
   where documented, but live SMTP delivery and public emergency dispatch are
-  not verified. No production AWS deployment or production-readiness review has
-  been completed.
+  not verified. The Gemini REST correction passed mocked hosted CI; a
+  post-deployment live Gemini probe has not been reported. NVIDIA embedding
+  health needs a current cloud probe because a provider timeout was previously
+  reported.
 
-ResQNet is a local MVP and development project, not an operational emergency
-dispatch service. Do not use it for real-world emergency response without
-further validation, security review, approved policy content and deployment
-hardening.
+ResQNet is a demo and development project, not an operational emergency dispatch
+service. Do not use it for real-world emergency response without further
+validation, security review, approved policy content and deployment hardening.
+
+### Architecture and cloud deployment scope
+
+The application uses FastAPI for authenticated business APIs, Streamlit for the
+four role portals, PostgreSQL with pgvector for operational and retrieval data,
+LangGraph for conditional specialist workflows and persistent human-approval
+checkpoints, and 2048-dimensional embeddings. NVIDIA remains the default
+embedding provider; Gemini is optional. The application supports private
+original-document storage through local storage or S3.
+
+The owner reports the public AWS deployment is served over HTTPS at the URL
+above. The public repository does not contain the operator's cloud Compose
+files or host configuration. Exact EC2/EBS sizing, IAM instance-role policies,
+VPC and security-group rules, Caddy configuration, backup destination and
+retention, and live S3 bucket policy were not independently inspected. Do not
+infer or copy production settings from the local Docker smoke configuration.
+Use the [AWS setup guide](docs/ResQNet_AWS_Setup_Guide.pdf) for its generic
+setup guidance; it is not evidence that each listed cloud component is deployed
+with a particular configuration.
 
 ## Local setup
 
