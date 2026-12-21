@@ -2386,8 +2386,10 @@ The request builder had placed `taskType` and `outputDimensionality` under
 request while retaining `gemini-embedding-001`, 2048 dimensions, and distinct
 `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY` tasks. The official Gemini embedding API
 documents `batchEmbedContents`, the retrieval task types, and output dimensionality:
-https://ai.google.dev/api/embeddings. No live provider request was made, so Gemini
-cloud recovery remains unverified.
+https://ai.google.dev/api/embeddings. At implementation time no live provider request
+was made. Subsequent to deployment, the owner reports a live EC2 Gemini embedding
+health probe returned `HEALTHY` with 2048 dimensions; Codex did not independently
+inspect that probe.
 
 Dimension errors now carry only expected and actual vector lengths into health output;
 vector values, credentials, and input text are not included. Malformed response shapes
@@ -2426,16 +2428,24 @@ independently verified. The source chain contains 13 migrations with head
 `e40f92c7186b`; hosted CI verifies the schema work only on isolated disposable
 PostgreSQL services.
 
+**Owner-reported / owner-verified cloud evidence:** after deploying the Gemini REST
+correction, the owner ran a live Gemini embedding health probe on EC2 and reported
+`HEALTHY`, 2048 dimensions. The owner also completed a cloud Administrator RAG
+demonstration with a synthetic document: ingestion, Gemini embeddings, retrieval,
+cited answer generation, then archival of that synthetic draft. Codex did not
+independently inspect either result. This does not establish full role-chatbot
+verification or production emergency readiness. The prior NVIDIA timeout remains
+the last reported NVIDIA embedding health result.
+
 The public checkout does not include the operator's cloud Compose or host configuration.
 EC2/EBS sizing, IAM role policy, VPC/security-group rules, Caddy configuration, S3
 bucket policy, and backup retention remain unverified. The previous shared PostgreSQL
 credential exposure remains a deferred security issue; rotation was not authorized or
-performed. Gemini's REST correction passed mocked CI but has not had a post-deployment
-live probe; the last reported NVIDIA embedding health was a provider timeout. Preserve
-the existing production deployment and do not make AWS changes during release preparation.
+performed. Preserve the existing production deployment and do not make AWS changes during release preparation.
 
-Proposed competition tag: `v1.0.0-competition`, pointing to
-`92fc145f324c7908924513e8c6cd8b26eab5de7f` if the owner approves. The tag was not
-created. The public source and CI are aligned; independent runtime verification,
-provider health, deployment-topology evidence and the deferred credential issue remain
-release limitations.
+Proposed competition tag: `v1.0.0-competition`. If approved, create it
+only after PR #4 is merged, pointing to the final resulting `master` commit so the
+tag includes application source and release documentation. The tag was not created.
+Owner-reported Gemini health is recorded above; independent runtime verification,
+deployment-topology evidence and the deferred credential issue remain release
+limitations.
