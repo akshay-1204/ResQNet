@@ -2499,7 +2499,7 @@ pytest cache temp-directory creation retries instead of terminating. Disabling
 only pytest's cache provider (`-p no:cacheprovider`) allowed the complete focused
 set to exit normally; no test was skipped.
 
-The focused correction suite reports **26 passed, 0 failed, 0 skipped; exit
+The focused correction suite reports **28 passed, 0 failed, 0 skipped; exit
 code 0** using a process-local SQLite memory URL. The owner then ran the full
 repository suite through the existing CI-shaped local runner against a newly
 started, localhost-only ephemeral pgvector container. Its identity and fresh
@@ -2516,3 +2516,9 @@ Final checks: Python's in-memory `compile()` passed for all 16 changed
 Python source/test files, and `git diff --check` passed. The safe-render boundary
 directs users to verify action status before retrying. Secure refresh restoration
 remains deferred pending a confirmed same-origin cookie/proxy design.
+
+Review follow-up: Codex identified missing `safe_error` and `answer_source`
+channels in the compiled chatbot graph state. Both fields are now declared and
+an invocation-level regression covers capability and provider-fallback results.
+The focused suite passed after this change; hosted full-suite CI is pending for
+the updated commit.

@@ -25,6 +25,8 @@ class ChatState(TypedDict, total=False):
     operational_facts: list[dict[str, Any]]
     limitations: list[str]
     response_status: str
+    safe_error: str | None
+    answer_source: str | None
 
 
 def build_chat_graph(

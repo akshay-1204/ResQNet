@@ -1992,7 +1992,7 @@ session-finish attempt to create `pytest-cache-files-*` under this Windows
 workspace. Faulthandler showed the main thread retrying in `tempfile.mkdtemp`,
 with no waiting tracing worker, database connection, or fixture cleanup. Running
 with `-p no:cacheprovider` leaves every test enabled and exits cleanly. The
-changed-feature suite now reports **26 passed, 0 failed, 0 skipped; exit code 0**
+changed-feature suite now reports **28 passed, 0 failed, 0 skipped; exit code 0**
 with an in-memory SQLite URL and no database-backed tests.
 
 The owner ran the full suite through the guarded local CI runner against a new
@@ -2010,3 +2010,7 @@ Final checks: in-memory Python compilation passed for the 16 changed Python
 source/test files, and `git diff --check` passed. The page-render error message
 directs users to check action status before retrying. Secure browser-refresh
 restoration remains deferred pending a reviewed same-origin cookie/proxy design.
+
+Codex review follow-up added `safe_error` and `answer_source` to the chatbot
+graph state and an invocation-level regression. The focused suite passes after
+that correction; hosted full-suite CI is pending for the updated commit.

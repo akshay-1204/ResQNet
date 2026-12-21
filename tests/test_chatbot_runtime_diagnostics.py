@@ -6,6 +6,7 @@ import pytest
 
 from app.services import chatbot_service as chatbot
 from app.core.nvidia_client import configured_output_tokens
+from app.ai.workflows.chatbot_workflow import build_chat_graph
 
 
 @pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
@@ -26,6 +27,30 @@ def test_emergency_instructions_are_policy_questions_not_emergency_dispatch(role
 def test_immediate_danger_still_uses_deterministic_emergency_route():
     result = chatbot.classify_chat_query("I am in immediate danger", "CITIZEN")
     assert result.route == "EMERGENCY"
+
+
+@pytest.mark.parametrize(
+    ("route_name", "node_result", "expected_source", "expected_error"),
+    [
+        ("CAPABILITY", {"answer": "Role capability response.", "answer_source": "DETERMINISTIC_CAPABILITY"},
+         "DETERMINISTIC_CAPABILITY", None),
+        ("GENERAL", {"answer": "Safe fallback.", "response_status": "FALLBACK", "safe_error": "PROVIDER_TIMEOUT"},
+         None, "PROVIDER_TIMEOUT"),
+    ],
+)
+def test_compiled_chat_graph_retains_diagnostic_state_fields(
+    route_name, node_result, expected_source, expected_error,
+):
+    route = chatbot.ChatRouteResult(route=route_name, language="en", reason="synthetic_test")
+    graph = build_chat_graph(
+        classify=lambda _state: {"route_result": route},
+        gather=lambda _state: {"evidence": {}},
+        answer=lambda _state: node_result,
+        static_answer=lambda _state: node_result,
+    )
+    result = graph.invoke({"query": "synthetic", "role": "CITIZEN"})
+    assert result.get("answer_source") == expected_source
+    assert result.get("safe_error") == expected_error
 
 
 @pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
