@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
@@ -9,6 +10,7 @@ if str(FRONTEND) not in sys.path:
 
 import components.top_navigation as navigation
 import services.api_client as api_client
+import requests
 
 
 def _mock_request_api(method, path, **kwargs):
@@ -43,3 +45,17 @@ def test_document_page_renders_with_api_data(monkeypatch):
     page.run()
     assert not page.exception
     assert any("Official knowledge base" in title.value for title in page.title)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (requests.Timeout("private detail must not be logged"), "TIMEOUT"),
+        (requests.ConnectTimeout("private detail must not be logged"), "TIMEOUT"),
+        (requests.ConnectionError("private detail must not be logged"), "CONNECTION"),
+        (requests.RequestException("private detail must not be logged"), "REQUEST_FAILURE"),
+    ],
+)
+def test_transport_error_categories_are_sanitized(error, expected):
+    assert api_client._transport_error_category(error) == expected
+    assert "private detail" not in api_client._transport_error_category(error)
