@@ -49,7 +49,20 @@ _OP_COMPONENT = {
 _AGENTS = {"INTAKE", "LOCATION", "POLICY", "RESOURCE", "SHELTER", "VOLUNTEER", "ALLOCATION", "SUPERVISOR", "NOTIFICATION"}
 _METRIC_KEYS = {
     "input_tokens", "output_tokens", "total_tokens", "retrieved_chunks",
-    "evidence_found", "agents_executed", "agents_skipped",
+    "evidence_found", "agents_executed", "agents_skipped", "llm_result",
+    "chat_fallback_category",
+}
+_METRIC_ENUMS = {
+    "llm_result": {"COMPLETED", "FALLBACK"},
+    "chat_fallback_category": {
+        "PROVIDER_AUTHENTICATION_FAILED", "PROVIDER_RATE_LIMITED", "PROVIDER_TIMEOUT",
+        "PROVIDER_UNAVAILABLE", "PROVIDER_REQUEST_REJECTED", "PROVIDER_CALL_FAILED",
+        "PROVIDER_AUTHENTICATION_FAILED",
+        "MODEL_OUTPUT_TRUNCATED", "MODEL_OUTPUT_EMPTY", "POLICY_DRAFT_ONLY",
+        "POLICY_EVIDENCE_UNAVAILABLE", "MODEL_OUTPUT_REDACTED",
+        "MODEL_OUTPUT_INTERNAL_PLACEHOLDER", "MODEL_OUTPUT_INVALID_CITATION",
+        "MODEL_OUTPUT_CITATION_REQUIRED", "ROLE_UNSUPPORTED",
+    },
 }
 _MODEL_ID_PATTERN = re.compile(r"nvidia/[A-Za-z0-9._/-]{1,120}")
 _current_span: contextvars.ContextVar["_Span | None"] = contextvars.ContextVar("resqnet_safe_trace_span", default=None)
@@ -98,6 +111,19 @@ def _enabled_configuration() -> tuple[str, str, str | None] | None:
 def langsmith_ready() -> bool:
     """True only when explicit tracing, a key and a valid project are configured."""
     return _enabled_configuration() is not None
+
+
+def diagnostic_status() -> dict[str, bool]:
+    """Return non-secret configuration booleans for an operator health check."""
+    return {
+        "safe_tracing_ready": langsmith_ready(),
+        "langsmith_key_configured": bool(os.getenv("LANGSMITH_API_KEY", "").strip()),
+        "project_matches_resqnet": os.getenv("LANGSMITH_PROJECT", "").strip() == "resqnet",
+        "automatic_tracing_disabled": all(
+            os.getenv(name, "false").strip().lower() not in {"1", "true", "yes", "on"}
+            for name in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2")
+        ),
+    }
 
 
 def _send_payload(payload: dict[str, Any]) -> None:
@@ -298,15 +324,22 @@ def record_routing(executed: list[str] | tuple[str, ...], skipped: list[str] | t
     span.metrics["agents_skipped"] = safe_skipped
 
 
-def record_metric(name: str, value: int | float | bool) -> None:
+def record_metric(name: str, value: int | float | bool | str) -> None:
     """Attach a numeric/boolean allowlisted operational metric to the active span."""
     span = _current_span.get()
     if span is None or name not in _METRIC_KEYS:
         return
     if type(value) is bool:
         span.metrics[name] = value
+    elif type(value) is str and value in _METRIC_ENUMS.get(name, set()):
+        span.metrics[name] = value
     elif type(value) in {int, float} and value >= 0 and value < 2_000_000:
         span.metrics[name] = value
+
+
+if __name__ == "__main__":
+    disable_automatic_tracing()
+    print(" ".join(f"{key.upper()}={str(value).upper()}" for key, value in diagnostic_status().items()))
 
 
 def traced(operation: str) -> Callable[[Callable[..., _T]], Callable[..., _T]]:

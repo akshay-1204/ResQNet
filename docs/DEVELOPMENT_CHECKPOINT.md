@@ -2449,3 +2449,70 @@ tag includes application source and release documentation. The tag was not creat
 Owner-reported Gemini health is recorded above; independent runtime verification,
 deployment-topology evidence and the deferred credential issue remain release
 limitations.
+
+## Owner-approved chatbot and frontend corrective branch
+
+Implementation is on `codex/live-qa-corrections`, created from fetched
+`origin/master` `15956eefd66ef5ad4624d742c729795a15d91e25`. The owner-reported
+deployed revision `92fc145f324c7908924513e8c6cd8b26eab5de7f` is an ancestor;
+the intervening commits modify documentation only. This verifies source ancestry
+against owner-reported deployment evidence, not a running image digest.
+
+Owner-reported synthetic provider probes were empty/`length` at 64 tokens and
+nonempty/`stop` at 512 and 2048. The inspected chatbot call bound 800 tokens, so
+the 64-token result does not explain the five historical production FALLBACK
+rows. Those rows lack per-turn failure categories; their exact branch remains
+unknown. The branch adds safe per-turn categories and content-free trace labels,
+and retries a length-terminated chatbot answer once with a larger bounded cap.
+Greetings/capability questions use a distinctly marked deterministic capability
+route; emergency-instruction questions route to grounded RAG, while immediate
+danger remains deterministic. No reasoning parameter or chat model switch was
+made. Inspected direct model calls: chat (1024 default), RAG/Policy (1024), and
+Intake (2048); other agents have no direct chat-model call in this source.
+
+The Admin Management confirmation dialog is rendered once after tab contents.
+Frontend page-render exceptions show a generic error and correlation reference;
+the server log stores only a safe category and reference. NGO review copy
+separates registration evidence review from representative identity verification.
+Existing Volunteer step-by-step readiness guidance and backend eligibility gates
+remain in force.
+
+Secure browser-refresh restoration is not implemented: access and refresh tokens
+currently reside in Streamlit `session_state`. Live refresh checks observed the
+Volunteer and NGO tabs return to the landing page; a separate Admin tab remained
+authenticated. No cookie/token values were inspected. A secure implementation
+needs a confirmed same-origin browser-to-API cookie route and reverse-proxy
+behavior; do not use localStorage or extend expiry to work around this. MFA
+step-up after a restored session is not verified.
+
+LangSmith remains opt-in and content-free. `python -m app.core.safe_tracing`
+reports only boolean readiness, key presence, project match and automatic-tracing
+disabled status. Owner diagnostics report no key and tracing disabled; zero
+traces are therefore expected until explicitly configured.
+
+The initial pytest shutdown stall was isolated with faulthandler: after all test
+cases completed, the main thread was in pytest's cache-provider
+`pytest_sessionfinish`, inside `tempfile.mkdtemp` while preparing
+`pytest-cache-files-*`. It was not waiting on the safe-tracing worker, database
+connections, or fixture cleanup. In this Windows execution environment, that
+pytest cache temp-directory creation retries instead of terminating. Disabling
+only pytest's cache provider (`-p no:cacheprovider`) allowed the complete focused
+set to exit normally; no test was skipped.
+
+The focused correction suite reports **26 passed, 0 failed, 0 skipped; exit
+code 0** using a process-local SQLite memory URL. The owner then ran the full
+repository suite through the existing CI-shaped local runner against a newly
+started, localhost-only ephemeral pgvector container. Its identity and fresh
+database checks passed; migrations reached `e40f92c7186b` on
+`resqnet_ci_app_db` and `resqnet_test_db`; embedding database acceptance and
+LangGraph checkpoint setup passed. Pytest reported **273 passed, 13 skipped,
+0 failed, 0 errors; exit code 0; 52.54s**. These are owner-executed results
+reported from Cursor, not a Codex-host database connection. The 13 skips are
+the existing checks guarded on the private owner-only QA runner being present.
+No permanent or QA database was used, and no live NVIDIA, Gemini, AWS, SMTP or
+LangSmith credentials were enabled.
+
+Final checks: Python's in-memory `compile()` passed for all 16 changed
+Python source/test files, and `git diff --check` passed. The safe-render boundary
+directs users to verify action status before retrying. Secure refresh restoration
+remains deferred pending a confirmed same-origin cookie/proxy design.

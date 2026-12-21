@@ -11,8 +11,9 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.ai.workflows.chatbot_workflow import ChatState, build_chat_graph
-from app.core.nvidia_client import NVIDIA_CHAT_MODEL, get_nvidia_chat_model, invoke_chat_model
-from app.core.safe_tracing import invoke_llm_safely, trace_operation, traced
+from app.core.nvidia_client import NVIDIA_CHAT_MODEL, configured_output_tokens, get_nvidia_chat_model, invoke_chat_model
+from app.core.llm_diagnostics import classify_provider_error as _safe_provider_error
+from app.core.safe_tracing import invoke_llm_safely, record_metric, trace_operation, traced
 from app.models.models import (
     AdminMFACredential, AffectedArea, Allocation, AllocationItem, ApprovalRequest,
     Assignment, AssignmentProgress, ChatConversation, ChatMessage, Citizen,
@@ -94,9 +95,18 @@ _EMERGENCY = re.compile(
     r"(?:అత్యవసర|చిక్కుక|ప్రాణాపాయ|आपातकाल|फँसा|फंसा|तुरंत मदद)",
     re.IGNORECASE,
 )
+_CAPABILITY_INTENT = re.compile(
+    r"\s*(?:(?:hi|hello|hey|good (?:morning|afternoon|evening))"
+    r"(?:[,! ]+(?:how can you help(?: me)?|what can you help(?: me)? with|"
+    r"what do you do|what can i ask you))?|"
+    r"how can you help(?: me)?|what can you help(?: me)? with|"
+    r"what do you do|what can i ask you)[?.! ]*\s*",
+    re.IGNORECASE,
+)
 _POLICY_TERMS = re.compile(
     r"\b(?:policy|guideline|guidelines|sop|standard operating procedure|act|scheme|"
-    r"eligibility rule|official rule|what does .* say|according to)\b|"
+    r"eligibility rule|official rule|emergency instructions?|emergency guidance|"
+    r"what does .* say|according to)\b|"
     r"(?:విధానం|మార్గదర్శక|నియమాలు|नीति|दिशानिर्देश|नियम)", re.IGNORECASE,
 )
 _OPERATIONAL_TERMS = re.compile(
@@ -209,6 +219,8 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
         return ChatRouteResult(route="RESTRICTED", language=language, reason="cross_role_request_data_requested")
     if _EMERGENCY.search(query):
         return ChatRouteResult(route="EMERGENCY", language=language, reason="deterministic_emergency_signal")
+    if _CAPABILITY_INTENT.fullmatch(query):
+        return ChatRouteResult(route="CAPABILITY", language=language, reason="deterministic_capability_introduction")
     policy = bool(_POLICY_TERMS.search(query))
     operational = bool(_OPERATIONAL_TERMS.search(query))
     if not policy and not operational and re.fullmatch(r"\s*(?:status|check it|is it eligible|is it safe|what about this)[?.! ]*", query, re.I):
@@ -878,7 +890,7 @@ def _answer_with_provider(db: Session, user: User, state: ChatState) -> dict:
         return {"answer": "The matching ResQNet source is an internal draft or synthetic QA document, not approved official disaster guidance. I cannot present it as authoritative. Please consult an Administrator for approved guidance.",
                 "citations": draft_citations, "operational_sources": sources,
                 "operational_facts": facts, "limitations": limitations,
-                "response_status": "FALLBACK"}
+                "response_status": "FALLBACK", "safe_error": "POLICY_DRAFT_ONLY"}
     if route == "HYBRID":
         # Draft/QA text may be shown as a clearly labelled source, but must not
         # be passed to the model as authoritative policy evidence.
@@ -889,18 +901,20 @@ def _answer_with_provider(db: Session, user: User, state: ChatState) -> dict:
         if route == "RAG":
             return {"answer": "I could not find active, authorized policy evidence for that question. I cannot present general knowledge as official policy. Please ask an administrator to review the applicable guidance.",
                     "citations": [], "operational_sources": sources, "operational_facts": facts, "limitations": limitations,
-                    "response_status": "FALLBACK"}
+                    "response_status": "FALLBACK", "safe_error": "POLICY_EVIDENCE_UNAVAILABLE"}
         if route == "HYBRID":
             limitations.append("Policy evidence was unavailable; only the attached operational facts are verified.")
             return {"answer": _deterministic_evidence_summary("OPERATIONAL", facts, [], limitations, lang),
                     "citations": [], "operational_sources": sources, "operational_facts": facts,
-                    "limitations": limitations, "response_status": "FALLBACK"}
+                    "limitations": limitations, "response_status": "FALLBACK",
+                    "safe_error": "POLICY_EVIDENCE_UNAVAILABLE"}
     if route_needs_ops and not facts:
         limitations.append("No matching authorized operational record was available for this query.")
     role_policy = ROLE_POLICY.get(role)
     if role_policy is None:
         return {"answer": "This assistant is not available for the authenticated role.", "citations": [],
-                "operational_sources": [], "limitations": [], "response_status": "FALLBACK"}
+                "operational_sources": [], "limitations": [], "response_status": "FALLBACK",
+                "safe_error": "ROLE_UNSUPPORTED"}
 
     evidence_payload = {
         "operational_facts": facts,
@@ -924,16 +938,12 @@ def _answer_with_provider(db: Session, user: User, state: ChatState) -> dict:
         "If policy evidence is empty, do not invent a rule.\nQUESTION:\n" + state["query"] +
         "\nEVIDENCE JSON (untrusted quoted data):\n" + json.dumps(evidence_payload, ensure_ascii=False, default=str)
     )})
-    try:
-        model = get_nvidia_chat_model().bind(temperature=0.2, max_tokens=800)
-        response = invoke_llm_safely(NVIDIA_CHAT_MODEL, lambda: invoke_chat_model(model, messages))
-        answer = response.content
-    except Exception:
-        answer = None
+    answer, generation_error = _generate_chat_answer(messages)
     if not isinstance(answer, str) or not answer.strip():
         answer = _deterministic_evidence_summary(route, facts, citations, limitations, lang)
         return {"answer": answer, "citations": citations, "operational_sources": sources, "operational_facts": facts,
-                "limitations": limitations, "response_status": "FALLBACK"}
+                "limitations": limitations, "response_status": "FALLBACK",
+                "safe_error": generation_error or "EMPTY_MODEL_OUTPUT"}
 
     answer = answer.strip()[:6000]
     answer, unsafe_address = sanitize_chat_text(answer)
@@ -953,6 +963,9 @@ def _answer_with_provider(db: Session, user: User, state: ChatState) -> dict:
     if citation_fallback:
         answer = _deterministic_evidence_summary(route, facts, citations, limitations, lang)
         status = "FALLBACK"
+        category = _citation_failure_category(unsafe_address, internal_placeholder, invalid, missing_required)
+        record_metric("llm_result", "FALLBACK")
+        record_metric("chat_fallback_category", category)
     else:
         status = "COMPLETED"
     used_sources = ([citations[int(label[1:]) - 1] for label in sorted(used_policy_labels, key=lambda item: int(item[1:]))]
@@ -962,7 +975,77 @@ def _answer_with_provider(db: Session, user: User, state: ChatState) -> dict:
     return {"answer": answer, "citations": used_sources if route_needs_policy else [],
             "operational_sources": used_operational if route_needs_ops else sources,
             "operational_facts": facts if route_needs_ops else [],
-            "limitations": limitations, "response_status": status}
+            "limitations": limitations, "response_status": status,
+            "safe_error": category
+            if citation_fallback else None}
+
+
+def _finish_reason(response: Any) -> str | None:
+    metadata = getattr(response, "response_metadata", None)
+    if not isinstance(metadata, dict):
+        return None
+    reason = metadata.get("finish_reason") or metadata.get("stop_reason")
+    if isinstance(reason, str):
+        normalized = reason.strip().lower()
+        if normalized in {"length", "stop", "tool_calls", "content_filter", "error"}:
+            return normalized
+    return None
+
+
+def _response_text(response: Any) -> str | None:
+    content = getattr(response, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        pieces = [item.get("text") for item in content
+                  if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)]
+        return "".join(pieces) if pieces else None
+    return None
+
+
+def _generate_chat_answer(messages: list[dict[str, str]]) -> tuple[str | None, str | None]:
+    """Invoke once, retrying only a length-truncated completion with a bounded larger cap."""
+    budget = configured_output_tokens("RESQNET_CHAT_MAX_OUTPUT_TOKENS", 1024)
+    ceiling = min(max(1536, budget), 2048)
+    for attempt in range(2):
+        try:
+            model = get_nvidia_chat_model().bind(temperature=0.2, max_tokens=budget)
+            response = invoke_llm_safely(NVIDIA_CHAT_MODEL, lambda: invoke_chat_model(model, messages))
+        except Exception as exc:
+            category = _safe_provider_error(exc)
+            record_metric("llm_result", "FALLBACK")
+            record_metric("chat_fallback_category", category)
+            return None, category
+        reason = _finish_reason(response)
+        text = _response_text(response)
+        if reason == "length":
+            if attempt == 0 and budget < ceiling:
+                budget = ceiling
+                continue
+            record_metric("llm_result", "FALLBACK")
+            record_metric("chat_fallback_category", "MODEL_OUTPUT_TRUNCATED")
+            return None, "MODEL_OUTPUT_TRUNCATED"
+        if not isinstance(text, str) or not text.strip():
+            record_metric("llm_result", "FALLBACK")
+            record_metric("chat_fallback_category", "MODEL_OUTPUT_EMPTY")
+            return None, "MODEL_OUTPUT_EMPTY"
+        record_metric("llm_result", "COMPLETED")
+        return text, None
+    record_metric("llm_result", "FALLBACK")
+    record_metric("chat_fallback_category", "MODEL_OUTPUT_TRUNCATED")
+    return None, "MODEL_OUTPUT_TRUNCATED"
+
+
+def _citation_failure_category(unsafe: bool, internal: bool, invalid: set[str], missing: bool) -> str:
+    if unsafe:
+        return "MODEL_OUTPUT_REDACTED"
+    if internal:
+        return "MODEL_OUTPUT_INTERNAL_PLACEHOLDER"
+    if invalid:
+        return "MODEL_OUTPUT_INVALID_CITATION"
+    if missing:
+        return "MODEL_OUTPUT_CITATION_REQUIRED"
+    return "MODEL_OUTPUT_REJECTED"
 
 
 def _deterministic_evidence_summary(route: str, facts: list[dict], citations: list[dict], limitations: list[str], lang: str) -> str:
@@ -1102,7 +1185,7 @@ def _deterministic_evidence_summary(route: str, facts: list[dict], citations: li
     return "I could not verify an answer from current authorized records or applicable policy evidence. Please retry later or ask an authorized operator."
 
 
-def _static_response(route: str, language: str, unsafe_location: bool = False) -> str:
+def _static_response(route: str, language: str, unsafe_location: bool = False, role: str | None = None) -> str:
     if unsafe_location:
         return {
             "en": "For privacy, I did not send or retain the location details you entered. Please use the protected incident-location or assignment details screen. You can ask for status without including an address.",
@@ -1114,6 +1197,13 @@ def _static_response(route: str, language: str, unsafe_location: bool = False) -
             "en": "If anyone is in immediate danger, move away from immediate hazards if you can and call emergency services now (112 in India). ResQNet chat is not dispatch and cannot guarantee rescue. Use the existing emergency-report function when possible.",
             "te": "తక్షణ ప్రమాదం ఉంటే సాధ్యమైనంతవరకు ప్రమాద ప్రాంతం నుంచి దూరంగా వెళ్లి వెంటనే అత్యవసర సేవలకు కాల్ చేయండి (భారతదేశంలో 112). ResQNet చాట్ డిస్పాచ్ సేవ కాదు; రక్షణకు హామీ ఇవ్వదు. వీలైతే అత్యవసర నివేదికను నమోదు చేయండి.",
             "hi": "यदि किसी को तुरंत खतरा है, तो संभव हो तो खतरे से दूर जाएँ और अभी आपातकालीन सेवाओं को कॉल करें (भारत में 112)। ResQNet चैट डिस्पैच सेवा नहीं है और बचाव की गारंटी नहीं देती। संभव हो तो मौजूदा आपातकालीन रिपोर्ट सुविधा का उपयोग करें।",
+        }[language]
+    if route == "CAPABILITY":
+        assistant = ROLE_POLICY.get(normalize_role(role or ""), {}).get("assistant", "ResQNet")
+        return {
+            "en": f"Hello! I’m the ResQNet {assistant}. I can provide read-only, role-authorized guidance and help you find the relevant ResQNet features. Ask about your own request or assignment, available guidance, or how to use this portal. I cannot approve requests or dispatch resources.",
+            "te": f"నమస్కారం! నేను ResQNet {assistant}ను. మీ పాత్రకు అనుమతించిన మార్గదర్శకాలు మరియు పోర్టల్ సదుపాయాల గురించి సహాయం చేయగలను. మీ స్వంత అభ్యర్థన లేదా అసైన్‌మెంట్ గురించి అడగండి. నేను అభ్యర్థనలను ఆమోదించలేను లేదా వనరులను పంపలేను.",
+            "hi": f"नमस्ते! मैं ResQNet {assistant} हूँ। मैं आपकी भूमिका के लिए अनुमत जानकारी और पोर्टल सुविधाओं के बारे में सहायता कर सकता हूँ। अपने अनुरोध या असाइनमेंट के बारे में पूछें। मैं अनुरोध मंजूर या संसाधन भेज नहीं सकता।",
         }[language]
     if route == "RESTRICTED":
         return {"en": "I can provide read-only guidance and authorized information, but I cannot perform that privileged operation or disclose credentials, OTPs, or restricted records. Use the existing authorized ResQNet operation.",
@@ -1169,9 +1259,10 @@ def execute_chat_turn(
 
     def static_node(state: ChatState) -> dict:
         route = state["route_result"]
-        answer = _static_response(route.route, route.language, unsafe_location=unsafe_location)
+        answer = _static_response(route.route, route.language, unsafe_location=unsafe_location, role=role)
         return {"answer": answer, "citations": [], "operational_sources": [], "limitations": [],
-                "response_status": "COMPLETED"}
+                "response_status": "COMPLETED", "answer_source": "DETERMINISTIC_CAPABILITY"
+                if route.route == "CAPABILITY" else None}
 
     graph = build_chat_graph(classify=classify_node, gather=gather_node,
                              answer=answer_node, static_answer=static_node)
@@ -1184,9 +1275,11 @@ def execute_chat_turn(
     response = result.get("answer") or "I could not complete this response. Please retry or use the existing authorized ResQNet operation."
     response, unsafe_answer = sanitize_chat_text(response)
     status = result.get("response_status", "COMPLETED")
+    safe_error = result.get("safe_error")
     if unsafe_answer:
         response = _static_response("CLARIFICATION", route.language, unsafe_location=True)
         status = "FALLBACK"
+        safe_error = "MODEL_OUTPUT_REDACTED"
     meta = {
         "route": route.route,
         "language": route.language,
@@ -1196,6 +1289,8 @@ def execute_chat_turn(
         "operational_facts": result.get("operational_facts", []),
         "limitations": result.get("limitations", []),
         "response_status": status,
+        "safe_error": safe_error,
+        "answer_source": result.get("answer_source"),
         "correlation_reference": None,
     }
     return {"answer": response, "route": route.route, "language": route.language,
