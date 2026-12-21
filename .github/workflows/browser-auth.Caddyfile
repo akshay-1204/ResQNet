@@ -1,0 +1,10 @@
+http://localhost:18080 {
+	@browser_auth path /api/auth/browser/citizen/login /api/auth/browser/citizen/refresh /api/auth/browser/citizen/logout /api/auth/browser/volunteer/login /api/auth/browser/volunteer/refresh /api/auth/browser/volunteer/logout /api/auth/browser/ngo/login /api/auth/browser/ngo/refresh /api/auth/browser/ngo/logout /api/auth/browser/admin/login /api/auth/browser/admin/refresh /api/auth/browser/admin/logout
+	handle @browser_auth {
+		uri strip_prefix /api
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8501
+	}
+}
