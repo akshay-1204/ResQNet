@@ -184,6 +184,14 @@ async def _sign_out(page):
         opener = page.locator('button[data-testid="stSidebarCollapsedControl"]')
         if await opener.count():
             await opener.click()
+    await page.evaluate("""() => {
+      const button = [...document.querySelectorAll('button')]
+        .find(item => item.innerText.trim() === 'Sign out');
+      for (let node = button; node; node = node.parentElement) {
+        if (node.scrollHeight > node.clientHeight) node.scrollTop = node.scrollHeight;
+      }
+    }""")
+    await button.scroll_into_view_if_needed()
     await button.click(timeout=15000)
 
 
