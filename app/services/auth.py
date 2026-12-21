@@ -134,3 +134,29 @@ def revoke_refresh_session(db: Session, raw_token: str) -> bool:
     session.revoked_at = datetime.now(timezone.utc)
     db.commit()
     return True
+
+
+def refresh_token_was_rotated(db: Session, raw_token: str) -> bool:
+    """Recognize a valid prior refresh token without accepting it for refresh.
+
+    A stale but correctly signed token can occur when multiple tabs refresh at
+    once. This classification lets the browser retry without clearing a newer
+    cookie set by the winning request. It never authorizes session renewal.
+    """
+    try:
+        claims = decode_access_token(raw_token)
+        if claims.get("token_type") != "refresh":
+            return False
+        session_id = int(claims.get("sid"))
+        user_id = int(claims.get("sub"))
+    except (JWTError, TypeError, ValueError):
+        return False
+
+    session = db.query(AuthSession).filter(AuthSession.id == session_id).with_for_update().first()
+    return bool(
+        session is not None
+        and session.user_id == user_id
+        and session.revoked_at is None
+        and session.expires_at > datetime.now(timezone.utc)
+        and not verify_purpose_secret_digest("auth-session", raw_token, session.token_digest)
+    )

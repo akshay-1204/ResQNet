@@ -128,6 +128,19 @@ def test_browser_refresh_rejects_expired_or_invalid_cookie_and_clears_it(client,
     assert "secure" in response.headers["set-cookie"].lower()
 
 
+def test_browser_refresh_does_not_clear_cookie_after_another_tab_rotated_it(client, monkeypatch):
+    client.cookies.set("resqnet_refresh_citizen", "synthetic-stale-refresh")
+    monkeypatch.setattr(
+        auth_routes,
+        "refresh_token_pair",
+        lambda *_args: (_ for _ in ()).throw(HTTPException(status_code=401, detail="invalid")),
+    )
+    monkeypatch.setattr(auth_routes, "refresh_token_was_rotated", lambda *_args: True)
+    response = client.post("/auth/browser/citizen/refresh", headers={"Origin": ORIGIN})
+    assert response.status_code == 409
+    assert "set-cookie" not in response.headers
+
+
 @pytest.mark.parametrize(("portal", "cookie"), [
     ("citizen", "resqnet_refresh_citizen"),
     ("volunteer", "resqnet_refresh_volunteer"),
@@ -195,6 +208,15 @@ def test_different_role_tabs_keep_separate_refresh_cookies(client, monkeypatch):
     assert client.cookies.get("resqnet_refresh_volunteer") == "synthetic-refresh-one"
     assert client.cookies.get("resqnet_refresh_ngo") == "synthetic-refresh-one"
     assert client.cookies.get("resqnet_refresh_admin") == "synthetic-refresh-one"
+
+
+def test_browser_refresh_does_not_consume_another_role_cookie(client, monkeypatch):
+    client.cookies.set("resqnet_refresh_volunteer", "synthetic-volunteer-refresh")
+    called = []
+    monkeypatch.setattr(auth_routes, "refresh_token_pair", lambda *_args: called.append(True))
+    response = client.post("/auth/browser/citizen/refresh", headers={"Origin": ORIGIN})
+    assert response.status_code == 401
+    assert called == []
 
 
 def test_credentialed_cors_allows_only_the_configured_frontend_origin(client):

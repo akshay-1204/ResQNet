@@ -65,6 +65,7 @@
             send({kind: "expired", portal});
             return;
           }
+          if (response.status === 409) return; // Another tab rotated; retry next interval.
           if (!response.ok) return;
           const result = await response.json();
           if (typeof result?.access_token === "string" && result.role === portalRole(portal)) {
@@ -181,9 +182,13 @@
         if (activePortal === hint) return;
         activePortal = hint;
         try {
-          const response = await refreshRequest(base, hint);
+          let response = await refreshRequest(base, hint);
+          if (response.status === 409) {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            response = await refreshRequest(base, hint);
+          }
           if (!response.ok) {
-            if (response.status >= 500 || response.status === 429) {
+            if (response.status === 409 || response.status >= 500 || response.status === 429) {
               send({kind: "unavailable", portal: hint});
               activePortal = "";
               return;

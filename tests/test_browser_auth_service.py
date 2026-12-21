@@ -6,7 +6,7 @@ import pytest
 
 from app.core.security import create_token, purpose_secret_digest
 from app.models.models import AdminMFACredential, AuthSession, User
-from app.services.auth import refresh_token_pair, revoke_refresh_session
+from app.services.auth import refresh_token_pair, refresh_token_was_rotated, revoke_refresh_session
 
 
 class _Query:
@@ -129,4 +129,14 @@ def test_logout_rejects_invalid_refresh_token_without_changing_session():
     db = _DB({AuthSession: session})
     assert revoke_refresh_session(db, "not-a-token") is False
     assert session.revoked_at is None
+    assert db.commits == 0
+
+
+def test_rotated_refresh_token_is_classified_without_being_accepted():
+    current = _refresh()
+    stale = _refresh()
+    session = _session(current)
+    db = _DB({AuthSession: session})
+    assert refresh_token_was_rotated(db, stale) is True
+    assert refresh_token_was_rotated(db, "not-a-token") is False
     assert db.commits == 0

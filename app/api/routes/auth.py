@@ -51,7 +51,12 @@ from app.schemas.user import (
     TokenRefreshRequest,
     UserLogin,
 )
-from app.services.auth import create_token_pair, refresh_token_pair, revoke_refresh_session
+from app.services.auth import (
+    create_token_pair,
+    refresh_token_pair,
+    refresh_token_was_rotated,
+    revoke_refresh_session,
+)
 from app.core.security import REFRESH_TOKEN_EXPIRE_DAYS
 from app.services.auth_service import enforce_rate_limit
 from app.services.admin_security_service import replace_administrator_recovery_codes
@@ -325,6 +330,11 @@ def browser_refresh(
     except HTTPException as exc:
         if exc.status_code != 401:
             raise
+        if refresh_token_was_rotated(db, raw_token):
+            # Another tab already rotated this still-valid session. Do not
+            # clear the shared cookie: the winning response may have installed
+            # the current token, or may still be in flight.
+            return JSONResponse(status_code=409, content={"detail": "Browser session refresh is already in progress"})
         return _browser_session_expired(portal)
     actual_role = pair.get("role", "").upper()
     if actual_role != PORTAL_ROLES[portal]:
