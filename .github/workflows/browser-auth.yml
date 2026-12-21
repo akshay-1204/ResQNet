@@ -36,8 +36,8 @@ jobs:
       RESQNET_CI: "1"
       RESQNET_EMAIL_TRANSPORT: CAPTURE
       RESQNET_DOCUMENT_STORAGE_PROVIDER: local
-      RESQNET_DOCUMENT_STORAGE_DIRECTORY: ${{ runner.temp }}/resqnet-browser-documents
-      RESQNET_EMAIL_CAPTURE_DIRECTORY: ${{ runner.temp }}/resqnet-browser-mail
+      RESQNET_DOCUMENT_STORAGE_DIRECTORY: /tmp/resqnet-browser-documents
+      RESQNET_EMAIL_CAPTURE_DIRECTORY: /tmp/resqnet-browser-mail
       RESQNET_LANGSMITH_TRACING: "false"
       LANGSMITH_TRACING: "false"
       RESQNET_FRONTEND_ORIGINS: http://localhost:18080
