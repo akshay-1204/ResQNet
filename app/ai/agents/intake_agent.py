@@ -2,6 +2,7 @@
 from pydantic import ValidationError
 
 from app.core.nvidia_client import (
+    configured_output_tokens,
     get_nvidia_chat_model,
     NVIDIA_CHAT_MODEL,
     invoke_chat_model,
@@ -165,7 +166,7 @@ def analyze_emergency_request(
     model = get_nvidia_chat_model().bind_tools(
         [tool],
         tool_choice={"type": "function", "function": {"name": "submit_intake_result"}},
-    ).bind(temperature=0, max_tokens=2048)
+    ).bind(temperature=0, max_tokens=configured_output_tokens("RESQNET_INTAKE_MAX_OUTPUT_TOKENS", 2048))
     def request(system_prompt: str) -> IntakeResult:
         completion = invoke_llm_safely(
             NVIDIA_CHAT_MODEL,

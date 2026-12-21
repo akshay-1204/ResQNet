@@ -25,6 +25,8 @@ class ChatState(TypedDict, total=False):
     operational_facts: list[dict[str, Any]]
     limitations: list[str]
     response_status: str
+    safe_error: str | None
+    answer_source: str | None
 
 
 def build_chat_graph(
@@ -43,7 +45,7 @@ def build_chat_graph(
 
     def route(state: ChatState) -> str:
         selected = state["route_result"].route
-        if selected in {"EMERGENCY", "RESTRICTED", "CLARIFICATION"}:
+        if selected in {"CAPABILITY", "EMERGENCY", "RESTRICTED", "CLARIFICATION"}:
             return "deterministic_response"
         return "gather_authorized_evidence"
 

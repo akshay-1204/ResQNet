@@ -716,6 +716,12 @@ def _show_ngo_eligibility(organization: dict | None, error: str | None) -> bool:
                     if isinstance(code, str) and code in SAFE_ORGANIZATION_ELIGIBILITY]
     if safe_reasons:
         st.info("Operations require these steps: " + " ".join(safe_reasons))
+    if "ORGANIZATION_REGISTRATION_REVIEW_REQUIRED" in blockers:
+        st.caption(
+            "Next step: keep the organization’s registration number and issuing authority accurate in My profile. "
+            "An Administrator must separately review qualifying registration evidence before operational approval. "
+            "Representative identity verification alone does not enable inventory, vehicle, or offer operations."
+        )
     return not bool(blockers)
 
 

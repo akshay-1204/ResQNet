@@ -17,6 +17,7 @@ from components.auth_navigation import (
     return_to_portal_sign_in,
 )
 from components.signup import render_organization_signup, render_signup, render_volunteer_signup
+from components.safe_page_errors import run_navigation_safely
 from components.top_navigation import render_top_navigation
 from services.api_client import API_BASE, clear_private_session, request_api
 
@@ -347,4 +348,4 @@ _registered_pages = [_home_page]
 _page_dir = Path(__file__).resolve().parent / "pages"
 for _page_file in sorted(_page_dir.glob("*.py")):
     _registered_pages.append(st.Page(str(_page_file), title=_page_file.stem.split("_", 1)[-1].replace("_", " ")))
-st.navigation(_registered_pages, position="hidden").run()
+run_navigation_safely(st.navigation(_registered_pages, position="hidden"))

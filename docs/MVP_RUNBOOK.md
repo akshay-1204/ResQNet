@@ -1937,3 +1937,86 @@ changing vector(2048). It backfills only complete historical NVIDIA sets with kn
 model metadata. Downgrade is refused if provider settings or non-legacy runtime sets
 would be discarded. Run migrations only against a verified disposable or approved
 deployment target using RESQNET_MIGRATION_DATABASE_URL explicitly.
+
+## Chatbot, refresh-session and safe tracing corrective branch
+
+Owner-reported deployed source revision `92fc145f324c7908924513e8c6cd8b26eab5de7f`
+is an ancestor of fetched published master `15956eefd66ef5ad4624d742c729795a15d91e25`;
+intervening commits were documentation-only. This is source correspondence based
+on owner-reported deployment evidence, not independent container-digest inspection.
+
+The owner-reported probe was empty with `finish_reason=length` at 64 output
+tokens and returned nonempty answers with `finish_reason=stop` at 512/2048. The
+inspected chatbot binds 800, so this does not prove why five historical
+production chat responses were FALLBACK. New response metadata and safe trace
+labels distinguish allowlisted provider failure, empty/truncated output,
+citation rejection, missing policy evidence and internal draft exclusion. A
+truncated chatbot response gets one larger bounded retry. Raw prompts, responses,
+exception messages and private records are not recorded. After a separately
+approved deployment, inspect only `safe_error` for new turns; old rows remain
+unexplained.
+
+Greetings and capability questions use a dedicated deterministic route and
+record `DETERMINISTIC_CAPABILITY` as their response source. This does not claim
+an LLM call. Emergency-instruction questions use RAG; immediate danger keeps
+the existing static emergency response. No reasoning parameter or model switch
+was added. Default output caps are chat 1024, RAG/Policy 1024, and Intake 2048,
+configurable with bounded `RESQNET_CHAT_MAX_OUTPUT_TOKENS`,
+`RESQNET_RAG_MAX_OUTPUT_TOKENS`, and `RESQNET_INTAKE_MAX_OUTPUT_TOKENS`. The
+inspected source has direct LLM calls in chatbot, RAG (used by Policy), and
+Intake; other agents do not invoke a chat model directly.
+
+For a content-free LangSmith setup check, run `python -m app.core.safe_tracing`.
+The output is boolean readiness/key-presence/project-match and confirmation
+that automatic SDK tracing switches are disabled; no key or trace content is
+printed. Keep explicit tracing off until the owner supplies a key and authorizes
+synthetic-only inspection. The new safe outcome labels carry only allowlisted
+categories when tracing is configured.
+
+**Refresh restoration remains blocked.** The current client stores access and
+refresh tokens in Streamlit `session_state`; full page refresh loses that
+in-memory state. Before coding restoration, confirm the browser-to-API route and
+same-origin reverse-proxy behavior needed to set a server-managed
+`HttpOnly; Secure; SameSite` cookie. A server-side Python HTTP client cannot
+set a browser cookie. Never use localStorage for bearer/refresh tokens or extend
+expiry arbitrarily. Separately test one-tab reload, WebSocket reconnect,
+multi-role tabs and Administrator MFA step-up after a reviewed design exists.
+
+Admin Management now renders its shared review confirmation once after all tabs.
+The NGO page explains that registration evidence review is independent of
+representative identity and gates inventory, vehicles and offers. Backend
+eligibility remains authoritative.
+
+The focused pytest shutdown stall was traced to the pytest cache provider's
+session-finish attempt to create `pytest-cache-files-*` under this Windows
+workspace. Faulthandler showed the main thread retrying in `tempfile.mkdtemp`,
+with no waiting tracing worker, database connection, or fixture cleanup. Running
+with `-p no:cacheprovider` leaves every test enabled and exits cleanly. The
+changed-feature suite now reports **28 passed, 0 failed, 0 skipped; exit code 0**
+with an in-memory SQLite URL and no database-backed tests.
+
+The owner ran the full suite through the guarded local CI runner against a new
+localhost-only ephemeral pgvector container after Codex could not reach that
+container. Fresh database checks and nonce identity guards passed. Alembic
+upgrade/current checks reached `e40f92c7186b` on `resqnet_ci_app_db` and
+`resqnet_test_db`; embedding database acceptance and checkpoint setup passed.
+Pytest reported **273 passed, 13 skipped, 0 failed, 0 errors; exit code 0;
+52.54s**. The 13 existing skips are private-QA-runner tests guarded on
+`.resqnet_qa_agentic_acceptance.py`, which is intentionally absent from this
+published checkout. No permanent or QA database was targeted and external
+provider credentials were disabled; no live provider calls occurred.
+
+Final checks: in-memory Python compilation passed for the 16 changed Python
+source/test files, and `git diff --check` passed. The page-render error message
+directs users to check action status before retrying. Secure browser-refresh
+restoration remains deferred pending a reviewed same-origin cookie/proxy design.
+
+Codex review follow-up added `safe_error` and `answer_source` to the chatbot
+graph state and an invocation-level regression. The focused suite passes after
+that correction: **28 passed, 0 failed, 0 skipped; exit code 0**. Hosted GitHub
+Actions run `50808784605` on commit `3ece400c47` completed successfully with
+**275 passed, 13 skipped, 0 failed, 0 errors**. The 13 existing skips are
+private QA-runner checks unavailable in this published checkout. One existing
+Node.js 20 action deprecation warning was reported. The latest Codex review
+found no major issues. Browser-refresh session restoration remains deferred;
+secure re-login behavior is unchanged.

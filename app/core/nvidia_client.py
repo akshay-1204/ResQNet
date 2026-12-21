@@ -30,6 +30,15 @@ def _chat_timeout_seconds() -> float:
     return max(5.0, min(configured, 60.0))
 
 
+def configured_output_tokens(name: str, default: int, *, maximum: int = 2048) -> int:
+    """Read a bounded model output budget without allowing unbounded requests."""
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(128, min(value, maximum))
+
+
 @lru_cache(maxsize=1)
 def get_nvidia_chat_model():
     """Return the single shared LangChain chat model for ResQNet.

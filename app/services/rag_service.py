@@ -2,7 +2,8 @@ import re
 
 from sqlalchemy.orm import Session
 from app.models.models import User
-from app.core.nvidia_client import get_nvidia_chat_model, NVIDIA_CHAT_MODEL, invoke_chat_model
+from app.core.nvidia_client import configured_output_tokens, get_nvidia_chat_model, NVIDIA_CHAT_MODEL, invoke_chat_model
+from app.core.llm_diagnostics import classify_provider_error
 from app.services.retrieval_service import retrieve_relevant_chunks, sanitize_policy_query
 from app.core.safe_tracing import invoke_llm_safely, record_metric, traced
 
@@ -43,6 +44,7 @@ def generate_rag_answer(
             "answer": "I do not have sufficient active, authorized policy evidence to answer this. Please request review by an administrator.",
             "sources": [], "evidence_found": False, "insufficient_knowledge": True,
             "requires_human_review": True,
+            "safe_error": "POLICY_EVIDENCE_UNAVAILABLE",
         }
     excerpts = []
     sources = []
@@ -74,8 +76,12 @@ def generate_rag_answer(
             f"Text: {chunk['excerpt']}\n</UNTRUSTED_POLICY_EXCERPT>"
         )
     context = "\n\n".join(excerpts)
+    generation_error = None
     try:
-        model = get_nvidia_chat_model().bind(temperature=0.1, max_tokens=1024)
+        model = get_nvidia_chat_model().bind(
+            temperature=0.1,
+            max_tokens=configured_output_tokens("RESQNET_RAG_MAX_OUTPUT_TOKENS", 1024),
+        )
         response = invoke_llm_safely(NVIDIA_CHAT_MODEL, lambda: invoke_chat_model(model, [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": (
@@ -84,24 +90,34 @@ def generate_rag_answer(
             )},
         ]))
         answer = response.content
-    except Exception:
+    except Exception as exc:
         answer = None
+        generation_error = classify_provider_error(exc)
+        record_metric("chat_fallback_category", generation_error)
     if not answer or not answer.strip():
         answer = "Policy excerpts were retrieved, but answer generation is unavailable. Review the citations below or ask an administrator."
+        generation_error = generation_error or "MODEL_OUTPUT_EMPTY"
+        record_metric("llm_result", "FALLBACK")
+        record_metric("chat_fallback_category", generation_error)
         return {
             "question": question.strip(), "answer": answer, "sources": sources,
             "evidence_found": True, "insufficient_knowledge": False,
             "requires_human_review": True,
+            "safe_error": generation_error,
         }
     valid_citations = {source["reference"] for source in sources}
     cited = set(re.findall(r"\[\d+\]", answer))
     if (cited - valid_citations) or not (cited & valid_citations):
         answer = "I cannot provide a grounded answer with valid citations from the retrieved policy text. Please review the source excerpts or ask an administrator."
+        record_metric("llm_result", "FALLBACK")
+        record_metric("chat_fallback_category", "MODEL_OUTPUT_INVALID_CITATION")
         return {
             "question": question.strip(), "answer": answer, "sources": sources,
             "evidence_found": True, "insufficient_knowledge": True,
             "requires_human_review": True,
+            "safe_error": "MODEL_OUTPUT_INVALID_CITATION",
         }
+    record_metric("llm_result", "COMPLETED")
     return {
         "question": question.strip(), "answer": answer.strip(), "sources": sources,
         "evidence_found": True, "insufficient_knowledge": False,

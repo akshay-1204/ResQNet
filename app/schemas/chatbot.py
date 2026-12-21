@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ChatLanguage = Literal["auto", "en", "te", "hi"]
 ChatRoute = Literal[
-    "RAG", "OPERATIONAL", "HYBRID", "GENERAL", "EMERGENCY",
+    "RAG", "OPERATIONAL", "HYBRID", "GENERAL", "CAPABILITY", "EMERGENCY",
     "CLARIFICATION", "RESTRICTED",
 ]
 

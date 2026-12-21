@@ -57,7 +57,6 @@ def render_admin_management() -> None:
                         queue_review_decision(f"/users/{selected['id']}/status", {"is_active": not active, "remarks": status_reason.strip()},
                                               subject=selected.get("public_reference_id") or selected.get("full_name", "Account"),
                                               decision="Deactivate account" if active else "Reactivate account")
-                render_review_confirmation()
 
     with ngo_tab:
         if organizations_error:
@@ -113,6 +112,11 @@ def render_admin_management() -> None:
                 approval_blockers = organization_approval_blockers(selected_org)
                 if approval_blockers:
                     st.info("Approval is unavailable until: " + "; ".join(approval_blockers) + ".")
+                    if selected_org.get("registration_verification_status") != "VERIFIED":
+                        st.caption(
+                            "Registration review is separate from representative identity review. Verify the supplied "
+                            "registration details against qualifying original or official evidence before selecting approval."
+                        )
                 with st.form("admin_organization_review"):
                     current_registration = selected_org.get("registration_verification_status", "PENDING")
                     status_options = ["NO_CHANGE", *organization_decision_options(selected_org)]
@@ -158,8 +162,6 @@ def render_admin_management() -> None:
                         queue_review_decision(f"/organizations/{selected_org['id']}/verification", payload,
                                               subject=selected_org.get("public_reference_id") or selected_org.get("name", "Organization"),
                                               decision=decision)
-                render_review_confirmation()
-
                 history, history_error = request_api("GET", f"/identity/admin/profile-events?profile_type=NGO&profile_id={selected_org['id']}")
                 with st.expander("Organization decision history"):
                     if history_error: st.info(history_error)
@@ -173,3 +175,8 @@ def render_admin_management() -> None:
             st.info("No audit records are available.")
         else:
             render_record_table(audit)
+
+    # st.tabs executes every tab body in one run. Render the shared confirmation
+    # dialog once after all tab content, even when both account and NGO records
+    # are selected, to avoid registering the same dialog twice.
+    render_review_confirmation()

@@ -76,3 +76,4 @@ class RAGAskResponse(BaseModel):
     evidence_found: bool
     insufficient_knowledge: bool
     requires_human_review: bool
+    safe_error: str | None = None
