@@ -53,12 +53,15 @@ accounts, operational records and pgvector-backed knowledge-base content.
   internal policies support retrieval and citations. The Common Draft remains
   inactive pending content revision; internal policies are not official
   disaster guidance.
-- **External services — limited:** live provider integrations have been checked
-  where documented, but live SMTP delivery and public emergency dispatch are
-  not verified. The Gemini REST correction passed mocked hosted CI; a
-  post-deployment live Gemini probe has not been reported. NVIDIA embedding
-  health needs a current cloud probe because a provider timeout was previously
-  reported.
+- **Provider and RAG evidence — owner-reported / owner-verified:** after the
+  Gemini REST correction was deployed to EC2, the owner ran a live Gemini
+  embedding health probe and reported **HEALTHY, 2048 dimensions**. The owner
+  also completed a cloud Administrator RAG demonstration using a synthetic
+  document: ingestion, Gemini embedding, retrieval, cited answer generation,
+  and later archival of the synthetic draft. Codex did not independently inspect
+  these cloud results. They do not establish full role-chatbot verification or
+  production emergency readiness. Live SMTP delivery and public emergency
+  dispatch remain unverified; NVIDIA embedding previously reported a timeout.
 
 ResQNet is a demo and development project, not an operational emergency dispatch
 service. Do not use it for real-world emergency response without further
