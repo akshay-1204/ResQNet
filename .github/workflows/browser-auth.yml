@@ -141,7 +141,7 @@ jobs:
               nonce = connection.execute(text("SELECT nonce FROM public.resqnet_ci_identity_guard WHERE database_name = :name"), {"name": name}).scalar_one_or_none()
               if name != "resqnet_browser_ci_db" or nonce != os.environ.get("RESQNET_CI_DATABASE_NONCE"):
                   raise SystemExit("Browser CI migration database attestation failed")
-              if connection.execute(text("SELECT 1 FROM pg_extension WHERE extname='vector'")).scalar_one_or_none() is None:
+              if connection.execute(text("SELECT default_version FROM pg_available_extensions WHERE name='vector'")).scalar_one_or_none() is None:
                   raise SystemExit("Browser CI pgvector extension is unavailable")
           engine.dispose()
           heads = subprocess.run((sys.executable, "-m", "alembic", "heads"), capture_output=True, text=True)
@@ -154,7 +154,8 @@ jobs:
           with engine.connect() as connection:
               current = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
               marker = connection.execute(text("SELECT nonce FROM public.resqnet_ci_identity_guard WHERE database_name=:name"), {"name": "resqnet_browser_ci_db"}).scalar_one()
-              if current != "e40f92c7186b" or marker != os.environ["RESQNET_CI_DATABASE_NONCE"]:
+              vector = connection.execute(text("SELECT extversion FROM pg_extension WHERE extname='vector'")).scalar_one_or_none()
+              if current != "e40f92c7186b" or marker != os.environ["RESQNET_CI_DATABASE_NONCE"] or vector is None:
                   raise SystemExit("Browser CI post-migration identity or revision check failed")
           engine.dispose()
           print("BROWSER_CI_MIGRATION=PASS; revision=e40f92c7186b")
