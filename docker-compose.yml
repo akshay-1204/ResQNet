@@ -13,6 +13,8 @@ services:
       RESQNET_EMAIL_TRANSPORT: CAPTURE
       RESQNET_EMAIL_CAPTURE_DIRECTORY: /var/lib/resqnet/email-capture
       RESQNET_LANGSMITH_TRACING: "false"
+      RESQNET_FRONTEND_ORIGINS: "${RESQNET_FRONTEND_ORIGINS:-http://127.0.0.1:18501,http://localhost:18501}"
+      RESQNET_BROWSER_AUTH_COOKIE_PATH: ${RESQNET_BROWSER_AUTH_COOKIE_PATH:-/auth/browser}
       AWS_ACCESS_KEY_ID: ""
       AWS_SECRET_ACCESS_KEY: ""
       AWS_SESSION_TOKEN: ""
@@ -32,6 +34,7 @@ services:
       dockerfile: frontend/Dockerfile
     environment:
       RESQNET_API_URL: http://api:8000
+      RESQNET_BROWSER_API_URL: ${RESQNET_BROWSER_API_URL:-http://127.0.0.1:18000}
     ports:
       - "127.0.0.1:${RESQNET_FRONTEND_PORT:-18501}:8501"
     depends_on:

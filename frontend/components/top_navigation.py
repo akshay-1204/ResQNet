@@ -34,17 +34,8 @@ def render_top_navigation(*, verify_backend: bool = True, show_logout: bool = Tr
         st.stop()
     st.markdown(_brand_markup(role, user), unsafe_allow_html=True)
     if show_logout and st.sidebar.button("Sign out", key="global_sign_out", width="stretch"):
-        import requests
-        from components.auth_navigation import return_to_portal_sign_in
-        from services.api_client import API_BASE, clear_private_session
-        token = st.session_state.get("access_token") or st.session_state.get("token")
-        if token:
-            try:
-                requests.post(f"{API_BASE}/auth/logout", headers={"Authorization": f"Bearer {token}"}, timeout=6)
-            except requests.RequestException:
-                pass
-        clear_private_session()
         portal = {"CITIZEN": "Citizen", "VOLUNTEER": "Volunteer", "NGO": "NGO", "ADMIN": "Administrator"}.get(role)
         if portal:
-            return_to_portal_sign_in(st.session_state, portal)
+            st.session_state["browser_logout_portal"] = portal
+            st.session_state["browser_logout_epoch"] = st.session_state.get("browser_logout_epoch", 0) + 1
         st.rerun()

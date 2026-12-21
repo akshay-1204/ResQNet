@@ -111,11 +111,16 @@ SAFE_ORGANIZATION_ELIGIBILITY = {
 
 def clear_private_session() -> None:
     """Clear every account-scoped value before logout, expiry, or account switch."""
+    preserved = {
+        "selected_portal",
+        "_resqnet_home_page",
+        "browser_auth_restore_epoch",
+        "browser_logout_epoch",
+    }
     for key in list(st.session_state.keys()):
-        if key not in {"selected_portal"}:
+        if key not in preserved:
             del st.session_state[key]
     st.session_state["access_token"] = None
-    st.session_state["refresh_token"] = None
     st.session_state["token"] = None  # compatibility for existing page components
     st.session_state["user"] = None
 
@@ -174,29 +179,6 @@ def _transport_error_category(exc: requests.RequestException) -> str:
     return "REQUEST_FAILURE"
 
 
-def _refresh() -> bool:
-    refresh_token = st.session_state.get("refresh_token")
-    if not refresh_token:
-        return False
-    try:
-        response = requests.post(
-            f"{API_BASE}/auth/token/refresh", json={"refresh_token": refresh_token}, timeout=10
-        )
-        if not response.ok:
-            return False
-        pair = response.json()
-        access = pair.get("access_token")
-        rotated = pair.get("refresh_token")
-        if not access or not rotated:
-            return False
-        st.session_state["access_token"] = access
-        st.session_state["refresh_token"] = rotated
-        st.session_state["token"] = access
-        return True
-    except (requests.RequestException, ValueError):
-        return False
-
-
 def request_api(
     method: str,
     path: str,
@@ -207,7 +189,7 @@ def request_api(
     extra_headers: dict[str, str] | None = None,
     timeout: int = 15,
 ) -> tuple[Any | None, str | None]:
-    """Authenticated request; only safe reads are repeated after token rotation."""
+    """Authenticated server-side request using an in-memory access token."""
     token = st.session_state.get("access_token") or st.session_state.get("token")
     if not token:
         return None, "Please sign in first."
@@ -220,13 +202,6 @@ def request_api(
             method, f"{API_BASE}{path}", headers=headers,
             json=payload, data=form_data, files=files, timeout=timeout,
         )
-        if response.status_code == 401 and method in {"GET", "HEAD"} and _refresh():
-            token = st.session_state.get("access_token")
-            headers["Authorization"] = f"Bearer {token}"
-            response = requests.request(
-                method, f"{API_BASE}{path}", headers=headers,
-                json=payload, data=form_data, files=files, timeout=timeout,
-            )
     except requests.RequestException as exc:
         # The request path and exception text can include private context.
         # Log only the HTTP method and a bounded exception category.
