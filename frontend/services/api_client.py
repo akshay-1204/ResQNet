@@ -1,6 +1,7 @@
 """Centralized, session-aware HTTP client for the Streamlit frontend."""
 from __future__ import annotations
 
+import logging
 import os
 from io import TextIOBase
 from pathlib import Path
@@ -37,6 +38,7 @@ ROOT_API_URL = _read_public_api_url(ROOT_ENV) if ROOT_ENV.is_file() else None
 # Match Uvicorn's standard default; explicit environment configuration or
 # command-line port changes must point both local services at the same backend.
 API_BASE = (os.getenv("RESQNET_API_URL") or ROOT_API_URL or "http://127.0.0.1:8000").rstrip("/")
+logger = logging.getLogger(__name__)
 SAFE_ERRORS = {
     400: "The request could not be completed. Check the submitted information.",
     401: "Your session has expired. Please sign in again.",
@@ -163,6 +165,15 @@ def _is_current_session_reauthentication_error(response: requests.Response) -> b
         return False
 
 
+def _transport_error_category(exc: requests.RequestException) -> str:
+    """Return an allowlisted transport category without retaining exception text."""
+    if isinstance(exc, requests.Timeout):
+        return "TIMEOUT"
+    if isinstance(exc, requests.ConnectionError):
+        return "CONNECTION"
+    return "REQUEST_FAILURE"
+
+
 def _refresh() -> bool:
     refresh_token = st.session_state.get("refresh_token")
     if not refresh_token:
@@ -216,7 +227,11 @@ def request_api(
                 method, f"{API_BASE}{path}", headers=headers,
                 json=payload, data=form_data, files=files, timeout=timeout,
             )
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        # The request path and exception text can include private context.
+        # Log only the HTTP method and a bounded exception category.
+        logger.warning("frontend_api_transport_failure method=%s category=%s",
+                       method, _transport_error_category(exc))
         return None, "ResQNet is temporarily unavailable. Check your connection and try again."
     if response.status_code == 401:
         if not _is_current_session_reauthentication_error(response):

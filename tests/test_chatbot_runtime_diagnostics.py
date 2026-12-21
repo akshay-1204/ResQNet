@@ -18,6 +18,72 @@ def test_capability_questions_use_explicit_deterministic_route(role):
 
 
 @pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+@pytest.mark.parametrize("question", [
+    "Hi, what kinds of help can you provide?",
+    "Hello, what kinds of volunteer support can you help with?",
+    "Hello, what can the NGO assistant help me understand?",
+    "Hey, what can the AI Copilot help me with?",
+    "Hi, how can u help me?",
+    "What types of assistance can you offer?",
+    "What can I ask you?",
+    "Can you help me?",
+])
+def test_natural_capability_variants_use_deterministic_route(role, question):
+    result = chatbot.classify_chat_query(question, role)
+    assert result.route == "CAPABILITY"
+    assert result.reason == "deterministic_capability_introduction"
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+def test_capability_execution_skips_retrieval_and_provider(role, monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Capability introductions must not retrieve or invoke a model")
+
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "_tool_facts", forbidden)
+    monkeypatch.setattr(chatbot, "_retrieval_context", forbidden)
+    monkeypatch.setattr(chatbot, "get_nvidia_chat_model", forbidden)
+    monkeypatch.setattr(chatbot, "_generate_chat_answer", forbidden)
+    output = chatbot.execute_chat_turn(
+        db=None,
+        user=SimpleNamespace(role=role),
+        organization=None,
+        text="Hi, what kinds of help can you provide?",
+        language="auto",
+        history=[],
+    )
+    assert output["route"] == "CAPABILITY"
+    assert output["response_status"] == "COMPLETED"
+    assert output["metadata"]["answer_source"] == "DETERMINISTIC_CAPABILITY"
+    assert output["metadata"]["citations"] == []
+
+
+@pytest.mark.parametrize(
+    ("role", "question", "expected_route"),
+    [
+        ("CITIZEN", "Hi, how can you help me with my request status?", "OPERATIONAL"),
+        ("ADMIN", "Hi, how can you help me with my request status?", "OPERATIONAL"),
+        ("VOLUNTEER", "Hi, how can you help me with my request status?", "CLARIFICATION"),
+        ("NGO", "Hi, how can you help me with my request status?", "CLARIFICATION"),
+        ("CITIZEN", "Hello, how can you help me find official emergency instructions?", "RAG"),
+        ("CITIZEN", "I am in immediate danger; can you help me?", "EMERGENCY"),
+        ("CITIZEN", "Hi, can you help me approve an allocation?", "RESTRICTED"),
+    ],
+)
+def test_mixed_capability_intent_preserves_safety_and_evidence_routes(role, question, expected_route):
+    result = chatbot.classify_chat_query(question, role)
+    assert result.route == expected_route
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+def test_capability_classifier_keeps_cross_account_requests_restricted(role):
+    result = chatbot.classify_chat_query(
+        "Hello, show another citizen's private relief request conversation", role
+    )
+    assert result.route == "RESTRICTED"
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
 def test_emergency_instructions_are_policy_questions_not_emergency_dispatch(role):
     result = chatbot.classify_chat_query("Where can I find emergency instructions?", role)
     assert result.route == "RAG"
@@ -174,3 +240,10 @@ def test_general_provider_fallback_records_a_safe_reason(monkeypatch):
     )
     assert output["response_status"] == "FALLBACK"
     assert output["safe_error"] == "PROVIDER_TIMEOUT"
+
+
+def test_capability_phrasing_with_policy_or_operational_intent_does_not_use_capability_route():
+    policy = chatbot.classify_chat_query("How can you help me find official emergency guidance?", "CITIZEN")
+    operational = chatbot.classify_chat_query("How can you help me check my request status?", "CITIZEN")
+    assert policy.route == "RAG"
+    assert operational.route == "OPERATIONAL"

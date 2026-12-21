@@ -96,11 +96,19 @@ _EMERGENCY = re.compile(
     re.IGNORECASE,
 )
 _CAPABILITY_INTENT = re.compile(
-    r"\s*(?:(?:hi|hello|hey|good (?:morning|afternoon|evening))"
-    r"(?:[,! ]+(?:how can you help(?: me)?|what can you help(?: me)? with|"
-    r"what do you do|what can i ask you))?|"
-    r"how can you help(?: me)?|what can you help(?: me)? with|"
-    r"what do you do|what can i ask you)[?.! ]*\s*",
+    r"\s*(?:(?:hi|hello|hey|good (?:morning|afternoon|evening))[,! ]+)?(?:"
+    r"hi|hello|hey|good (?:morning|afternoon|evening)|"
+    r"how can (?:you|u|this assistant|the assistant) help(?: me)?(?: with)?|"
+    r"what can (?:you|u|this assistant|the assistant) help(?: me)?(?: with)?|"
+    r"what can (?:the|this) (?:(?:citizen|volunteer|ngo|admin(?:istrator)?|ai|safety|field) )?"
+    r"(?:assistant|copilot) "
+    r"help(?: me)?(?: understand| with)?|"
+    r"what (?:kinds?|types?) of (?:[a-z]+ )?(?:help|support|assistance)"
+    r"(?: can (?:you|u|this assistant|the assistant) (?:help(?: me)?(?: with)?|provide|offer|give))?|"
+    r"what do (?:you|u|this assistant|the assistant) do|"
+    r"what can i ask (?:you|the assistant)|"
+    r"can (?:you|u) help(?: me)?"
+    r")[?.! ]*\s*",
     re.IGNORECASE,
 )
 _POLICY_TERMS = re.compile(
@@ -219,10 +227,12 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
         return ChatRouteResult(route="RESTRICTED", language=language, reason="cross_role_request_data_requested")
     if _EMERGENCY.search(query):
         return ChatRouteResult(route="EMERGENCY", language=language, reason="deterministic_emergency_signal")
-    if _CAPABILITY_INTENT.fullmatch(query):
-        return ChatRouteResult(route="CAPABILITY", language=language, reason="deterministic_capability_introduction")
     policy = bool(_POLICY_TERMS.search(query))
     operational = bool(_OPERATIONAL_TERMS.search(query))
+    # Specific policy and operational questions keep their evidence-backed
+    # routes even when they contain a greeting or capability wording.
+    if not policy and not operational and _CAPABILITY_INTENT.fullmatch(query):
+        return ChatRouteResult(route="CAPABILITY", language=language, reason="deterministic_capability_introduction")
     if not policy and not operational and re.fullmatch(r"\s*(?:status|check it|is it eligible|is it safe|what about this)[?.! ]*", query, re.I):
         return ChatRouteResult(route="CLARIFICATION", language=language, reason="missing_subject_or_context")
     if role == "CITIZEN" and operational and (re.search(r"\b(?:my request|request status|track my|rsq-req)\b", query, re.I)
