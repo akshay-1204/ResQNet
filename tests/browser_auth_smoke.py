@@ -187,6 +187,15 @@ async def _sign_out(page):
     await button.click(timeout=15000)
 
 
+async def _open_sidebar(page):
+    sidebar = page.locator('section[data-testid="stSidebar"]')
+    if not await sidebar.is_visible():
+        opener = page.locator('button[data-testid="stSidebarCollapsedControl"]')
+        if await opener.count():
+            await opener.click()
+    await sidebar.wait_for(state="visible", timeout=10000)
+
+
 async def _assert_refresh_rejected(browser, portal: str, token: str, *, expired: bool = False):
     context = await browser.new_context()
     page = await context.new_page()
@@ -294,7 +303,10 @@ async def run_browser_checks() -> None:
         # The role cookie is shared by tabs; refresh must replace the first
         # tab's old account state with the independently verified new account.
         await citizen_page.reload(wait_until="domcontentloaded")
-        await citizen_page.get_by_text(ACCOUNTS["citizen_alt"][1], exact=True).wait_for(timeout=30000)
+        await _open_sidebar(citizen_page)
+        sidebar_text = await citizen_page.locator('section[data-testid="stSidebar"]').inner_text()
+        if ACCOUNTS["citizen_alt"][1] not in sidebar_text:
+            raise AssertionError("Refreshed Citizen tab did not restore the other synthetic account")
         print("BROWSER_ACCOUNT_SWITCH_ISOLATION=PASS")
 
         await asyncio.gather(
