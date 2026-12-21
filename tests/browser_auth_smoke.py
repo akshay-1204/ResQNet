@@ -10,11 +10,17 @@ import argparse
 import asyncio
 import os
 import re
+import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 DATABASE_NAME = "resqnet_browser_ci_db"
 ORIGIN = "http://localhost:18080"
