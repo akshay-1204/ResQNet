@@ -38,9 +38,22 @@ def test_gemini_documents_and_queries_use_matching_2048_profile(monkeypatch):
     profile = EmbeddingProfile("GEMINI", "gemini-embedding-001", 2048)
     assert len(generate_document_embeddings(["synthetic policy"], profile=profile)[0]) == 2048
     assert len(generate_query_embedding("synthetic query", profile=profile)) == 2048
-    assert calls[0]["json"]["requests"][0]["embedContentConfig"]["taskType"] == "RETRIEVAL_DOCUMENT"
-    assert calls[1]["json"]["requests"][0]["embedContentConfig"]["taskType"] == "RETRIEVAL_QUERY"
-    assert calls[0]["json"]["requests"][0]["embedContentConfig"]["outputDimensionality"] == 2048
+    document_request = calls[0]["json"]["requests"][0]
+    query_request = calls[1]["json"]["requests"][0]
+    assert document_request == {
+        "model": "models/gemini-embedding-001",
+        "content": {"parts": [{"text": "synthetic policy"}]},
+        "taskType": "RETRIEVAL_DOCUMENT",
+        "outputDimensionality": 2048,
+    }
+    assert query_request == {
+        "model": "models/gemini-embedding-001",
+        "content": {"parts": [{"text": "synthetic query"}]},
+        "taskType": "RETRIEVAL_QUERY",
+        "outputDimensionality": 2048,
+    }
+    assert calls[0]["json"] == {"requests": [document_request]}
+    assert calls[1]["json"] == {"requests": [query_request]}
     assert all("synthetic" in str(call["json"]) for call in calls)
 
 
@@ -60,6 +73,113 @@ def test_invalid_dimensions_are_rejected():
     with pytest.raises(EmbeddingProviderError) as error:
         validate_embedding(_vector(768))
     assert error.value.category == "INVALID_EMBEDDING_DIMENSIONS"
+    assert error.value.expected_dimensions == 2048
+    assert error.value.actual_dimensions == 768
+    assert "expected 2048, received 768" in str(error.value)
+
+
+@pytest.mark.parametrize("values,actual", [([], 0), (_vector(768), 768)])
+def test_gemini_rejects_wrong_vector_dimensions_without_values_in_diagnostics(monkeypatch, values, actual):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"embeddings": [{"values": values}]}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only-key")
+    monkeypatch.setattr("app.services.embedding_service.requests.post", lambda *args, **kwargs: Response())
+    with pytest.raises(EmbeddingProviderError) as error:
+        _gemini_embed(["synthetic input"], EmbeddingProfile("GEMINI", "gemini-embedding-001"), "RETRIEVAL_QUERY")
+    assert error.value.category == "INVALID_EMBEDDING_DIMENSIONS"
+    assert error.value.expected_dimensions == 2048
+    assert error.value.actual_dimensions == actual
+    assert "synthetic input" not in str(error.value)
+    assert "0.25" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [0.0] * EMBEDDING_DIMENSION,
+        [float("nan")] + [0.0] * (EMBEDDING_DIMENSION - 1),
+        [float("inf")] + [0.0] * (EMBEDDING_DIMENSION - 1),
+    ],
+)
+def test_gemini_rejects_empty_or_nonfinite_vectors(monkeypatch, values):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"embeddings": [{"values": values}]}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only-key")
+    monkeypatch.setattr("app.services.embedding_service.requests.post", lambda *args, **kwargs: Response())
+    with pytest.raises(EmbeddingProviderError) as error:
+        _gemini_embed(
+            ["synthetic input"],
+            EmbeddingProfile("GEMINI", "gemini-embedding-001"),
+            "RETRIEVAL_DOCUMENT",
+        )
+    assert error.value.category == "INVALID_EMBEDDING_DIMENSIONS"
+    assert "synthetic input" not in str(error.value)
+    assert "nan" not in str(error.value).lower()
+    assert "inf" not in str(error.value).lower()
+
+
+@pytest.mark.parametrize("payload", [{}, {"embeddings": []}, {"embeddings": [{"values": "not-a-vector"}]}])
+def test_gemini_rejects_malformed_provider_responses_without_echoing_payload(monkeypatch, payload):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return payload
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only-key")
+    monkeypatch.setattr("app.services.embedding_service.requests.post", lambda *args, **kwargs: Response())
+    with pytest.raises(EmbeddingProviderError) as error:
+        _gemini_embed(["private synthetic text"], EmbeddingProfile("GEMINI", "gemini-embedding-001"), "RETRIEVAL_QUERY")
+    assert error.value.category == "INVALID_PROVIDER_REQUEST"
+    assert "private synthetic text" not in str(error.value)
+    assert "not-a-vector" not in str(error.value)
+
+
+def test_gemini_rejects_malformed_json_without_echoing_response(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            raise ValueError("private provider body and synthetic secret")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only-key")
+    monkeypatch.setattr("app.services.embedding_service.requests.post", lambda *args, **kwargs: Response())
+    with pytest.raises(EmbeddingProviderError) as error:
+        _gemini_embed(["private synthetic text"], EmbeddingProfile("GEMINI", "gemini-embedding-001"), "RETRIEVAL_QUERY")
+    assert error.value.category == "INVALID_PROVIDER_REQUEST"
+    assert "private provider body" not in str(error.value)
+    assert "synthetic secret" not in str(error.value)
+
+
+def test_provider_health_reports_safe_expected_and_actual_dimensions(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"embeddings": [{"values": _vector(768)}]}
+
+    monkeypatch.setenv("RESQNET_EMBEDDING_PROVIDER", "GEMINI")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only-key")
+    monkeypatch.setattr("app.services.embedding_service.requests.post", lambda *args, **kwargs: Response())
+    result = provider_health(probe=True)
+    assert result["category"] == "INVALID_EMBEDDING_DIMENSIONS"
+    assert result["expected_dimensions"] == 2048
+    assert result["actual_dimensions"] == 768
+    assert set(result).issubset({"status", "category", "provider", "model", "dimensions", "probe_performed",
+                                 "expected_dimensions", "actual_dimensions"})
 
 
 def test_missing_provider_key_is_degraded_without_probe(monkeypatch):
