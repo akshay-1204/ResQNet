@@ -2013,4 +2013,10 @@ restoration remains deferred pending a reviewed same-origin cookie/proxy design.
 
 Codex review follow-up added `safe_error` and `answer_source` to the chatbot
 graph state and an invocation-level regression. The focused suite passes after
-that correction; hosted full-suite CI is pending for the updated commit.
+that correction: **28 passed, 0 failed, 0 skipped; exit code 0**. Hosted GitHub
+Actions run `50808784605` on commit `3ece400c47` completed successfully with
+**275 passed, 13 skipped, 0 failed, 0 errors**. The 13 existing skips are
+private QA-runner checks unavailable in this published checkout. One existing
+Node.js 20 action deprecation warning was reported. The latest Codex review
+found no major issues. Browser-refresh session restoration remains deferred;
+secure re-login behavior is unchanged.

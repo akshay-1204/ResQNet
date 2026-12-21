@@ -2520,5 +2520,10 @@ remains deferred pending a confirmed same-origin cookie/proxy design.
 Review follow-up: Codex identified missing `safe_error` and `answer_source`
 channels in the compiled chatbot graph state. Both fields are now declared and
 an invocation-level regression covers capability and provider-fallback results.
-The focused suite passed after this change; hosted full-suite CI is pending for
-the updated commit.
+The focused suite passed after this change. Hosted GitHub Actions run
+`50808784605` on commit `3ece400c47` completed successfully with **275 passed,
+13 skipped, 0 failed, 0 errors**. The 13 skips remain the private QA-runner
+checks unavailable in the published checkout. The run reported one existing
+Node.js 20 action-deprecation warning; it did not fail a check. Codex's latest
+review found no major issues. Secure browser-refresh restoration remains
+deferred; login after refresh is preserved.
