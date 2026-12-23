@@ -100,10 +100,13 @@ _GREETING_INTENT = re.compile(
     re.IGNORECASE,
 )
 _CAPABILITY_QUESTION = re.compile(
-    r"^\s*(?:(?:what|how)\b.*|could you (?:tell|explain|describe)\b.*)\b"
-    r"(?:you|u|(?:this|the)\s+(?:(?:citizen|volunteer|ngo|admin(?:istrator)?|ai|safety|field)\s+)?"
-    r"(?:assistant|copilot)|resqnet|this (?:portal|platform|app))\b.*\b"
-    r"(?:help|assist|support|offer|provide|guide|do)\b.*[?.! ]*$",
+    r"^\s*(?:(?:(?:what|how)\b.*|could you (?:tell|explain|describe)\b.*)\b(?:(?:this|the)\s+"
+    r"(?:(?:citizen|volunteer|ngo|admin(?:istrator)?|ai|safety|field)\s+)?"
+    r"(?:assistant|copilot|portal|platform|app)|resqnet)\b.*\b"
+    r"(?:help|assist|support|offer|provide|guide|do)\b.*|"
+    r"(?:what|how)\s+(?:can|could)\s+(?:you|u)\s+(?:help|assist|support)"
+    r"(?:\s+(?:me|my work|a citizen|an? (?:administrator|volunteer|ngo|user)))?"
+    r"(?:\s+with(?:\s+[^?.!]+)?)?)[?.! ]*$",
     re.IGNORECASE,
 )
 _CAPABILITY_TYPE_QUESTION = re.compile(

@@ -49,6 +49,17 @@ def test_paraphrased_platform_and_role_capability_questions_are_deterministic(ro
 
 
 @pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+@pytest.mark.parametrize("question", [
+    "What should you do during an earthquake?",
+    "How do you provide first aid for a burn?",
+    "What can you do during a flood?",
+])
+def test_substantive_disaster_guidance_is_not_a_capability_introduction(role, question):
+    result = chatbot.classify_chat_query(question, role)
+    assert result.route == "GENERAL"
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
 def test_capability_execution_skips_retrieval_and_provider(role, monkeypatch):
     def forbidden(*_args, **_kwargs):
         raise AssertionError("Capability introductions must not retrieve or invoke a model")
