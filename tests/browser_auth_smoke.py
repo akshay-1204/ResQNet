@@ -257,8 +257,13 @@ async def _assert_idle_access_token_refresh(page, portal: str) -> None:
     if response.status != 200:
         raise AssertionError("Idle browser session did not renew its access token")
     sidebar = page.locator('section[data-testid="stSidebar"]')
-    await _open_sidebar(page)
-    await sidebar.get_by_text("Overview", exact=True).click(timeout=15000)
+    overview = sidebar.get_by_text("Overview", exact=True)
+    if not await overview.is_visible():
+        opener = page.locator('button[data-testid="stSidebarCollapsedControl"]')
+        if await opener.count():
+            await opener.click(timeout=15000)
+        await overview.wait_for(state="visible", timeout=15000)
+    await overview.click(timeout=15000)
     await page.locator(".rq-role-pill").filter(
         has_text=f"{PORTALS[portal][1]} workspace"
     ).wait_for(timeout=30000)
