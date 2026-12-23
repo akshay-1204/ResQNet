@@ -191,8 +191,14 @@ async def _sign_out(page):
         if (node.scrollHeight > node.clientHeight) node.scrollTop = node.scrollHeight;
       }
     }""")
-    await button.scroll_into_view_if_needed()
-    await button.click(timeout=15000)
+    # Streamlit may keep the sidebar button outside the pointer viewport even
+    # after scrolling. Focusing and activating it by keyboard is both
+    # accessible and exercises the same real browser control without a DOM
+    # click that would bypass hit-testing.
+    await button.focus(timeout=15000)
+    if not await button.is_focused():
+        raise AssertionError("Sign out control could not receive keyboard focus")
+    await page.keyboard.press("Enter")
 
 
 async def _open_sidebar(page):
