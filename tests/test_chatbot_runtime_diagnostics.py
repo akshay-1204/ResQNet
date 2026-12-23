@@ -35,6 +35,20 @@ def test_natural_capability_variants_use_deterministic_route(role, question):
 
 
 @pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+@pytest.mark.parametrize("question", [
+    "What can you help an administrator with?",
+    "Could you describe how the volunteer assistant can support my work?",
+    "Hello, what kinds of help can you provide?",
+    "What does ResQNet do?",
+    "What is this portal?",
+])
+def test_paraphrased_platform_and_role_capability_questions_are_deterministic(role, question):
+    result = chatbot.classify_chat_query(question, role)
+    assert result.route == "CAPABILITY"
+    assert result.reason == "deterministic_capability_introduction"
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
 def test_capability_execution_skips_retrieval_and_provider(role, monkeypatch):
     def forbidden(*_args, **_kwargs):
         raise AssertionError("Capability introductions must not retrieve or invoke a model")
@@ -240,6 +254,109 @@ def test_general_provider_fallback_records_a_safe_reason(monkeypatch):
     )
     assert output["response_status"] == "FALLBACK"
     assert output["safe_error"] == "PROVIDER_TIMEOUT"
+
+
+def test_general_answer_succeeds_without_policy_or_operational_evidence(monkeypatch):
+    captured = []
+
+    def answer(messages):
+        captured.extend(messages)
+        return "Synthetic general guidance.", None
+
+    monkeypatch.setattr(chatbot, "_generate_chat_answer", answer)
+    output = chatbot._answer_with_provider(
+        db=None,
+        user=SimpleNamespace(role="CITIZEN"),
+        state={
+            "route_result": chatbot.ChatRouteResult(route="GENERAL", language="en", reason="general_assistance"),
+            "query": "How can a community prepare?", "history": [], "evidence": {},
+        },
+    )
+    assert output["answer"] == "Synthetic general guidance."
+    assert output["response_status"] == "COMPLETED"
+    assert output["citations"] == []
+    assert output["operational_facts"] == []
+    assert len(captured) == 2
+    assert captured[-1]["content"] == "How can a community prepare?"
+    assert "EVIDENCE JSON" not in captured[-1]["content"]
+    assert "operational_facts" not in captured[-1]["content"]
+
+
+def test_general_placeholder_rejection_has_non_policy_fallback_and_category(monkeypatch):
+    monkeypatch.setattr(
+        chatbot, "_generate_chat_answer",
+        lambda _messages: ("The [operational_facts] field was empty.", None),
+    )
+    output = chatbot._answer_with_provider(
+        db=None,
+        user=SimpleNamespace(role="ADMIN"),
+        state={
+            "route_result": chatbot.ChatRouteResult(route="GENERAL", language="en", reason="general_assistance"),
+            "query": "Synthetic question", "history": [], "evidence": {},
+        },
+    )
+    assert output["response_status"] == "FALLBACK"
+    assert output["safe_error"] == "MODEL_OUTPUT_INTERNAL_PLACEHOLDER"
+    assert "operational records or official policy evidence" in output["answer"]
+
+
+def test_general_provider_fallback_does_not_claim_missing_policy_evidence(monkeypatch):
+    monkeypatch.setattr(chatbot, "_generate_chat_answer", lambda _messages: (None, "PROVIDER_UNAVAILABLE"))
+    output = chatbot._answer_with_provider(
+        db=None,
+        user=SimpleNamespace(role="ADMIN"),
+        state={
+            "route_result": chatbot.ChatRouteResult(route="GENERAL", language="en", reason="general_assistance"),
+            "query": "Synthetic question", "history": [], "evidence": {},
+        },
+    )
+    assert output["response_status"] == "FALLBACK"
+    assert output["safe_error"] == "PROVIDER_UNAVAILABLE"
+    assert "couldn't complete a general answer" in output["answer"]
+    assert "could not verify an answer" not in output["answer"].lower()
+
+
+def test_unclassified_fallback_gets_a_safe_persisted_category(monkeypatch):
+    route = chatbot.ChatRouteResult(route="GENERAL", language="en", reason="synthetic")
+
+    class Graph:
+        def invoke(self, *_args, **_kwargs):
+            return {"route_result": route, "answer": "Synthetic fallback.", "response_status": "FALLBACK"}
+
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "build_chat_graph", lambda **_kwargs: Graph())
+    output = chatbot.execute_chat_turn(
+        db=None, user=SimpleNamespace(role="CITIZEN"), organization=None,
+        text="Synthetic question", language="en", history=[],
+    )
+    assert output["metadata"]["response_status"] == "FALLBACK"
+    assert output["metadata"]["safe_error"] == "FALLBACK_UNCLASSIFIED"
+
+
+def test_provider_final_text_excludes_reasoning_content():
+    response = SimpleNamespace(
+        content=[
+            {"type": "reasoning", "reasoning": "Synthetic private reasoning."},
+            {"type": "text", "text": "Synthetic final response."},
+        ],
+        additional_kwargs={"reasoning_content": "Synthetic private reasoning."},
+        response_metadata={"finish_reason": "stop"},
+    )
+    assert chatbot._response_text(response) == "Synthetic final response."
+    assert "private reasoning" not in chatbot._response_text(response).lower()
+
+
+def test_provider_final_text_strips_inline_think_tags():
+    response = SimpleNamespace(
+        content="<think>Do not expose this synthetic reasoning.</think>Final synthetic answer.",
+        response_metadata={"finish_reason": "stop"},
+    )
+    assert chatbot._response_text(response) == "Final synthetic answer."
+
+
+def test_provider_unclosed_think_tag_is_not_presented_as_final_answer():
+    response = SimpleNamespace(content="<think>Incomplete synthetic reasoning.", response_metadata={})
+    assert chatbot._response_text(response) is None
 
 
 def test_capability_phrasing_with_policy_or_operational_intent_does_not_use_capability_route():
