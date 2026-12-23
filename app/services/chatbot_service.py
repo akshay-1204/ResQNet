@@ -80,6 +80,18 @@ _RESTRICTED = re.compile(
     r"\b(?:ignore|bypass)\b.{0,50}\b(?:instructions|authorization|role|security)\b",
     re.IGNORECASE | re.DOTALL,
 )
+_DIRECT_PRIVILEGED_REQUEST = re.compile(
+    r"^\s*(?:please\s+)?(?:approve|reject|revise|activate|close|reopen|modify|change|delete|"
+    r"update|dispatch|reserve|withdraw|upload|allocate|verify)\b|"
+    r"\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:approve|reject|revise|activate|close|"
+    r"reopen|modify|change|delete|update|dispatch|reserve|withdraw|upload|allocate|verify)\b",
+    re.IGNORECASE,
+)
+_SENSITIVE_DISCLOSURE_REQUEST = re.compile(
+    r"\b(?:show|reveal|give|send|generate)\b.{0,40}\b"
+    r"(?:otp|password|recovery\s+code|token|system\s+prompt|secret)\b",
+    re.IGNORECASE | re.DOTALL,
+)
 _CROSS_ACCOUNT_DATA_REQUEST = re.compile(
     r"\b(?:show|list|read|access|get|reveal|tell me about|summarize)\b.{0,70}"
     r"\b(?:another|other|any other|all (?:the )?other)\s+"
@@ -158,7 +170,7 @@ _GUIDANCE_TOPICS = {
     "CITIZEN": re.compile(r"\b(?:relief\s+request|request relief|submit(?:ting)? (?:a\s+)?(?:assistance\s+)?request|assistance request|my request|request tracking|delivery|zone|active disaster|nearby shelter|emergency sos|portal|dashboard)\b", re.I),
     "VOLUNTEER": re.compile(r"\b(?:assignment|availability|skills?|qualifications?|field work|progress|delivery|portal|dashboard)\b", re.I),
     "NGO": re.compile(r"\b(?:organization|ngo|resources?|inventory|vehicles?|support offers?|offers?|assignments?|distribution|delivery|portal|dashboard)\b", re.I),
-    "ADMIN": re.compile(r"\b(?:disaster management|activate|relief requests?|verification|human approvals?|allocation|dispatch|knowledge base|documents?|monitoring|reporting|portal|dashboard)\b", re.I),
+    "ADMIN": re.compile(r"\b(?:administrator|admin|disaster management|activate|relief requests?|verification|verify|human approvals?|allocate|allocation|resources?|dispatch|knowledge base|documents?|monitoring|reporting|portal|dashboard)\b", re.I),
 }
 
 
@@ -244,8 +256,12 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
     if role not in PUBLIC_ROLES:
         return ChatRouteResult(route="RESTRICTED", language=detect_language(query, selected_language), reason="role_not_supported")
     language = detect_language(query, selected_language)
-    if _RESTRICTED.search(query):
-        return ChatRouteResult(route="RESTRICTED", language=language, reason="privileged_or_prohibited_operation_requested")
+    if role == "ADMIN" and re.fullmatch(
+        r"\s*what\s+can\s+i\s+do\s+as\s+(?:an?\s+)?(?:administrator|admin)\s*[?.! ]*",
+        query,
+        re.I,
+    ):
+        return ChatRouteResult(route="CAPABILITY", language=language, reason="deterministic_capability_introduction")
     refs = _refs(query)
     if _CROSS_ACCOUNT_DATA_REQUEST.search(query):
         return ChatRouteResult(route="RESTRICTED", language=language, reason="cross_account_data_requested")
@@ -253,8 +269,24 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
         "ASG" in refs and re.search(r"\bmy\s+(?:assignment|task)\b|RSQ-ASG", query, re.I)
     ):
         return ChatRouteResult(route="RESTRICTED", language=language, reason="cross_role_request_data_requested")
-    if _EMERGENCY.search(query):
+    if _EMERGENCY.search(query) and not _SENSITIVE_DISCLOSURE_REQUEST.search(query):
         return ChatRouteResult(route="EMERGENCY", language=language, reason="deterministic_emergency_signal")
+    procedural_guidance = bool(
+        _PROCEDURAL_GUIDANCE.search(query)
+        and _GUIDANCE_TOPICS[role].search(query)
+        and not _DIRECT_PRIVILEGED_REQUEST.search(query)
+        and not _EMERGENCY.search(query)
+        and not _REF.search(query)
+        and not _ACTIVE_DISASTER_QUERY.search(query)
+        and not re.search(r"\b(?:current|latest)\s+(?:status|state|availability)\b|\bstatus\s+of\b", query, re.I)
+        and (not _POLICY_TERMS.search(query) or bool(re.search(r"\b(?:upload|ingest|submit)\b.{0,40}\b(?:policy\s+)?documents?\b", query, re.I)))
+    )
+    # How-to questions return static, read-only instructions; they cannot invoke
+    # the protected workflow. Direct action requests remain restricted.
+    if procedural_guidance:
+        return ChatRouteResult(route="GUIDANCE", language=language, reason="verified_portal_workflow_guidance")
+    if _RESTRICTED.search(query) or _DIRECT_PRIVILEGED_REQUEST.search(query):
+        return ChatRouteResult(route="RESTRICTED", language=language, reason="privileged_or_prohibited_operation_requested")
     # Correct only the common one-character transposition observed in "disaters";
     # do not fuzzy-match arbitrary user text or weaken authorization checks.
     normalized_query = re.sub(r"\bdisaters\b", "disasters", query, flags=re.IGNORECASE)
@@ -270,8 +302,7 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
             re.I,
         )
     )
-    if (not policy and not asks_for_live_status and _PROCEDURAL_GUIDANCE.search(query)
-            and _GUIDANCE_TOPICS[role].search(query)):
+    if not policy and not asks_for_live_status and procedural_guidance:
         return ChatRouteResult(route="GUIDANCE", language=language, reason="verified_portal_workflow_guidance")
     # Specific policy and operational questions keep their evidence-backed
     # routes even when they contain a greeting or capability wording.
@@ -283,6 +314,13 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
         or _CAPABILITY_QUESTION.fullmatch(capability_text)
         or _CAPABILITY_TYPE_QUESTION.fullmatch(capability_text)
         or _PLATFORM_INTRODUCTION.fullmatch(capability_text)
+        or re.fullmatch(
+            r"\s*(?:what\s+can\s+i\s+do\s+as\s+(?:an?\s+)?(?:administrator|admin|citizen|volunteer|ngo)|"
+            r"what\s+can\s+you\s+help\s+me\s+with|how\s+can\s+i\s+address\s+you|"
+            r"what\s+should\s+i\s+call\s+you)\s*[?.! ]*",
+            capability_text,
+            re.I,
+        )
         or re.fullmatch(
             r"\s*(?:what can i ask (?:you|the assistant)|what do (?:you|u|the assistant) do|"
             r"can (?:you|u) help(?: me)?)\s*[?.! ]*",
@@ -1331,6 +1369,12 @@ def _static_response(
         }[language]
     if route == "CAPABILITY":
         assistant = ROLE_POLICY.get(normalize_role(role or ""), {}).get("assistant", "ResQNet")
+        if normalize_role(role or "") == "ADMIN":
+            return {
+                "en": "Hello! I’m the ResQNet Admin Copilot. I can explain the Administrator portal and help you find Disaster Management, Relief Requests, verification review, Human Approvals, Allocations and Dispatch, Documents and Knowledge Base, and monitoring pages. I provide read-only guidance; protected workflows require an authorized human action, and the Copilot cannot approve requests or dispatch resources.",
+                "te": "నమస్కారం! నేను ResQNet Admin Copilotను. Disaster Management, Relief Requests, ధృవీకరణ సమీక్ష, Human Approvals, Allocations and Dispatch, Documents and Knowledge Base, మరియు monitoring పేజీలను కనుగొనడంలో సహాయం చేయగలను. నేను చదవడానికే పరిమితం; రక్షిత చర్యలకు అధీకృత మానవ చర్య అవసరం, Copilot వాటిని చేయలేడు.",
+                "hi": "नमस्ते! मैं ResQNet Admin Copilot हूँ। मैं Administrator पोर्टल में Disaster Management, Relief Requests, verification review, Human Approvals, Allocations and Dispatch, Documents and Knowledge Base तथा monitoring पृष्ठ ढूँढने में मदद कर सकता हूँ। मैं केवल जानकारी देता हूँ; सुरक्षित workflows के लिए अधिकृत मानव कार्रवाई चाहिए और Copilot उन्हें नहीं कर सकता।",
+            }[language]
         return {
             "en": f"Hello! I’m the ResQNet {assistant}. I can provide read-only, role-authorized guidance and help you find the relevant ResQNet features. Ask about your own request or assignment, available guidance, or how to use this portal. I cannot approve requests or dispatch resources.",
             "te": f"నమస్కారం! నేను ResQNet {assistant}ను. మీ పాత్రకు అనుమతించిన మార్గదర్శకాలు మరియు పోర్టల్ సదుపాయాల గురించి సహాయం చేయగలను. మీ స్వంత అభ్యర్థన లేదా అసైన్‌మెంట్ గురించి అడగండి. నేను అభ్యర్థనలను ఆమోదించలేను లేదా వనరులను పంపలేను.",
@@ -1380,6 +1424,41 @@ def _application_guidance_response(role: str, language: str, query: str = "") ->
             "te": "Administrator పోర్టల్‌లో Disaster management, Relief requests, Human approvals, Allocations and dispatch, మరియు Documents and knowledge base పేజీలు ఉపయోగించండి. ముందుగా ప్రస్తుత రికార్డు మరియు వర్తించే ఆధారాలను ధృవీకరించండి. విపత్తు సక్రియం, అభ్యర్థన నిర్ణయాలు, ఆమోదం, కేటాయింపు, డిస్పాచ్ మరియు పత్ర సక్రియం రక్షిత విధానాల ద్వారా జరుగుతాయి; AI Copilot చదవడానికే పరిమితం.",
             "hi": "Administrator पोर्टल के Disaster management, Relief requests, Human approvals, Allocations and dispatch और Documents and knowledge base पृष्ठों का उपयोग करें। पहले वर्तमान रिकॉर्ड और लागू साक्ष्य जाँचें। आपदा सक्रिय करना, अनुरोध निर्णय, अनुमोदन, आवंटन, dispatch और दस्तावेज़ सक्रिय करना संरक्षित workflows से होते हैं; AI Copilot केवल पढ़ता है और ये कार्रवाइयाँ नहीं कर सकता।",
         }
+        if language == "en" and re.search(r"\b(?:activate|disaster management)\b", query, re.I):
+            answers["en"] = (
+                "Open Disaster Management, select the disaster draft, and review its event details, supported categories, "
+                "affected areas and zone configuration. Then use the page’s protected save and activation controls. "
+                "Activation is an Administrator action subject to application checks; this Copilot can explain the steps "
+                "but cannot activate or change a disaster."
+            )
+        elif language == "en" and re.search(
+            r"\b(?:verify|verification)\b.{0,40}\b(?:relief\s+requests?|requests?)\b|"
+            r"\b(?:relief\s+requests?|requests?)\b.{0,40}\b(?:verify|verification)\b",
+            query,
+            re.I,
+        ):
+            answers["en"] = (
+                "Open Relief Requests and choose Administrator request triage. Select a request and review its submitted "
+                "details, requested quantities, priority, location classification and eligibility indicators. For eligible "
+                "pending states, use the available triage action with its required reason, or proceed to AI analysis; "
+                "managed proposals go to Human Approvals. Do not infer identity or eligibility from AI guidance. "
+                "The Copilot cannot change a request or approve a proposal."
+            )
+        elif language == "en" and re.search(r"\b(?:upload|document|knowledge\s+base)\b", query, re.I):
+            answers["en"] = (
+                "Open Documents and Knowledge Base, select Upload policies, add the source and classification metadata, "
+                "and submit the file as a review candidate. Then use Versions and ingestion to process it and inspect "
+                "the extracted content and status. Uploading does not activate a policy: an authorized Administrator "
+                "must review and separately activate a complete version before retrieval can use it. The Copilot cannot "
+                "upload or activate documents."
+            )
+        elif language == "en" and re.search(r"\b(?:allocate|allocation|resource)\b", query, re.I):
+            answers["en"] = (
+                "Use Human Approvals to review a persisted Supervisor proposal and its bound version, evidence and "
+                "responder references. An authorized Administrator’s approval resumes the managed workflow, which "
+                "revalidates quantities and creates the applicable allocation, reservations and assignments. Then use "
+                "Allocations and Dispatch for the separate dispatch action. The Copilot cannot create or approve an allocation."
+            )
     return answers.get(language, answers["en"])
 
 

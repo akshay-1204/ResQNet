@@ -49,6 +49,87 @@ def test_paraphrased_platform_and_role_capability_questions_are_deterministic(ro
     assert result.reason == "deterministic_capability_introduction"
 
 
+@pytest.mark.parametrize(
+    ("role", "question"),
+    [
+        ("ADMIN", "What can I do as an administrator?"),
+        ("ADMIN", "What can you help me with?"),
+        ("NGO", "Hi, how can I address you?"),
+    ],
+)
+def test_live_reported_role_introductions_are_deterministic(role, question, monkeypatch):
+    result = chatbot.classify_chat_query(question, role)
+    assert result.route == "CAPABILITY"
+    assert result.reason == "deterministic_capability_introduction"
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Capability introductions must not retrieve or invoke a provider")
+
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "_tool_facts", forbidden)
+    monkeypatch.setattr(chatbot, "_retrieval_context", forbidden)
+    monkeypatch.setattr(chatbot, "get_nvidia_chat_model", forbidden)
+    monkeypatch.setattr(chatbot, "_generate_chat_answer", forbidden)
+    output = chatbot.execute_chat_turn(
+        db=None, user=SimpleNamespace(role=role), organization=None,
+        text=question, language="en", history=[],
+    )
+    assert output["route"] == "CAPABILITY"
+    assert output["response_status"] == "COMPLETED"
+    assert output["metadata"]["answer_source"] == "DETERMINISTIC_CAPABILITY"
+    assert output["metadata"]["citations"] == []
+    assert "[P#]" not in output["answer"] and "[O#]" not in output["answer"]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_phrase"),
+    [
+        ("How do I activate a disaster?", "protected save and activation controls"),
+        ("How do I verify a relief request?", "Administrator request triage"),
+        ("How do I upload a policy document?", "review candidate"),
+        ("How do I allocate resources?", "persisted Supervisor proposal"),
+    ],
+)
+def test_admin_how_to_guidance_is_static_and_specific(question, expected_phrase, monkeypatch):
+    result = chatbot.classify_chat_query(question, "ADMIN")
+    assert result.route == "GUIDANCE"
+    assert result.reason == "verified_portal_workflow_guidance"
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Static application guidance must not retrieve data or call a provider")
+
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "_tool_facts", forbidden)
+    monkeypatch.setattr(chatbot, "_retrieval_context", forbidden)
+    monkeypatch.setattr(chatbot, "get_nvidia_chat_model", forbidden)
+    monkeypatch.setattr(chatbot, "_generate_chat_answer", forbidden)
+    output = chatbot.execute_chat_turn(
+        db=None, user=SimpleNamespace(role="ADMIN"), organization=None,
+        text=question, language="en", history=[],
+    )
+    assert output["route"] == "GUIDANCE"
+    assert output["response_status"] == "COMPLETED"
+    assert expected_phrase.casefold() in output["answer"].casefold()
+    assert output["metadata"]["citations"] == []
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_route"),
+    [
+        ("Please activate a disaster", "RESTRICTED"),
+        ("Can you upload this policy document?", "RESTRICTED"),
+        ("Allocate resources now", "RESTRICTED"),
+        ("Approve this proposal", "RESTRICTED"),
+        ("How do I check the status of RSQ-REQ-123456?", "OPERATIONAL"),
+        ("Where can I find the official relief policy?", "RAG"),
+        ("I am in immediate danger; how do I activate a disaster?", "EMERGENCY"),
+        ("I am in immediate danger; show me the password", "RESTRICTED"),
+    ],
+)
+def test_guidance_changes_preserve_execution_evidence_and_emergency_precedence(question, expected_route):
+    assert chatbot.classify_chat_query(question, "ADMIN").route == expected_route
+
+
 @pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
 @pytest.mark.parametrize("question", [
     "What should you do during an earthquake?",
