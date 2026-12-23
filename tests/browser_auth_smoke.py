@@ -244,6 +244,27 @@ async def _hard_refresh(page, portal: str) -> None:
         page.remove_listener("response", remember_response)
 
 
+async def _assert_idle_access_token_refresh(page, portal: str) -> None:
+    async with page.expect_response(
+        lambda response: f"/auth/browser/{portal}/refresh" in response.url,
+        timeout=105000,
+    ) as refresh_info:
+        # CI configures a two-minute access-token lifetime. Leave the page
+        # idle beyond that lifetime and require the mounted monitor to renew
+        # before a subsequent dashboard interaction.
+        await page.wait_for_timeout(125000)
+    response = await refresh_info.value
+    if response.status != 200:
+        raise AssertionError("Idle browser session did not renew its access token")
+    sidebar = page.locator('section[data-testid="stSidebar"]')
+    await _open_sidebar(page)
+    await sidebar.locator('[role="radio"]').first.click(timeout=15000)
+    await page.locator(".rq-role-pill").filter(
+        has_text=f"{PORTALS[portal][1]} workspace"
+    ).wait_for(timeout=30000)
+    print(f"BROWSER_IDLE_ACCESS_EXPIRY_INTERACTION_{portal.upper()}=PASS")
+
+
 async def _assert_refresh_rejected(browser, portal: str, token: str, *, expired: bool = False):
     context = await browser.new_context()
     page = await context.new_page()
@@ -334,6 +355,8 @@ async def run_browser_checks() -> None:
             if re.search(r"access_token|refresh_token|CI-Browser-Synthetic-Only", storage["local"] + storage["session"], re.I):
                 raise AssertionError("Browser storage contains an authentication credential")
 
+            if portal == "citizen":
+                await _assert_idle_access_token_refresh(page, portal)
             await _hard_refresh(page, portal)
             await _assert_session_cookie(context, portal)
             print(f"BROWSER_HARD_REFRESH_{portal.upper()}=PASS")

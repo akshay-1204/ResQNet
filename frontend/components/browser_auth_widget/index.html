@@ -171,6 +171,14 @@
         lastRender = signature;
         return;
       }
+      if (mode === "monitor" && allowedPortals.has(portal)) {
+        if (activePortal !== portal) {
+          activePortal = portal;
+          startRefreshMonitor(base, portal, args.expires_in);
+        }
+        setFrameHeight(1);
+        return;
+      }
       if (mode === "restore") {
         const hint = (sessionStorage.getItem("resqnet_portal_hint") || "").toLowerCase();
         if (!allowedPortals.has(hint)) {

@@ -156,6 +156,8 @@ def _portal_auth(portal: str) -> None:
                         # after rotation and leave the browser with a stale
                         # cookie.
                         st.session_state["browser_auth_skip_restore_once"] = True
+                        st.session_state["browser_auth_portal"] = portal.lower()
+                        st.session_state["browser_auth_expires_in"] = auth_result.get("expires_in", 1800)
                         st.session_state["browser_auth_restore_epoch"] = st.session_state.get("browser_auth_restore_epoch", 0) + 1
                         st.rerun()
         with st.expander("Forgot password?"):
@@ -356,6 +358,15 @@ def _install_browser_session(result: dict) -> bool | None:
 def _browser_session_bootstrap() -> None:
     """Restore before page routing, including direct Streamlit page reloads."""
     if st.session_state.pop("browser_auth_skip_restore_once", False):
+        portal = st.session_state.get("browser_auth_portal")
+        if portal in BROWSER_PORTAL_LABELS:
+            epoch = st.session_state.get("browser_auth_restore_epoch", 0)
+            browser_auth(
+                "monitor",
+                portal=portal,
+                expires_in=st.session_state.get("browser_auth_expires_in", 1800),
+                key=f"browser-session-restore-{epoch}",
+            )
         return
     if st.session_state.get("browser_logout_portal") in PORTALS:
         return

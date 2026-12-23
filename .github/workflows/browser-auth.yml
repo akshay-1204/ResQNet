@@ -44,6 +44,7 @@ jobs:
       RESQNET_BROWSER_AUTH_COOKIE_PATH: /api/auth/browser
       RESQNET_API_URL: http://127.0.0.1:8000
       RESQNET_BROWSER_API_URL: http://localhost:18080/api
+      ACCESS_TOKEN_EXPIRE_MINUTES: "2"
       NVIDIA_API_KEY: ""
       GEMINI_API_KEY: ""
       AWS_ACCESS_KEY_ID: ""
