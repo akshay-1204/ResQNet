@@ -263,7 +263,7 @@ async def _assert_idle_access_token_refresh(page, portal: str) -> None:
         if await opener.count():
             await opener.click(timeout=15000)
         await overview.wait_for(state="visible", timeout=15000)
-    await overview.click(timeout=15000)
+    await overview.evaluate("element => (element.closest('label') || element).click()")
     await page.locator(".rq-role-pill").filter(
         has_text=f"{PORTALS[portal][1]} workspace"
     ).wait_for(timeout=30000)
