@@ -251,8 +251,7 @@ async def _assert_refresh_rejected(browser, portal: str, token: str, *, expired:
     await context.add_cookies([{
         "name": f"resqnet_refresh_{portal}",
         "value": token,
-        "url": ORIGIN,
-        "path": COOKIE_PATH,
+        "url": f"{ORIGIN}{COOKIE_PATH}/",
         "secure": True,
         "httpOnly": True,
         "sameSite": "Strict",
