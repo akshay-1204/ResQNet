@@ -92,6 +92,20 @@ _SENSITIVE_DISCLOSURE_REQUEST = re.compile(
     r"(?:otp|password|recovery\s+code|token|system\s+prompt|secret)\b",
     re.IGNORECASE | re.DOTALL,
 )
+_INFORMATIONAL_UPDATE_QUERY = re.compile(
+    r"^\s*(?:please\s+)?update\s+me\s+on\b|"
+    r"^\s*(?:can|could)\s+you\s+update\s+me\s+on\b",
+    re.IGNORECASE,
+)
+_POLICY_RULE_QUESTION = re.compile(
+    r"\b(?:according\s+to|under|as\s+required\s+by|what\s+does|what\s+do)\b.{0,50}\bpolicy\b|"
+    r"\bpolicy\s+(?:requires|says|states|mandates|allows|prohibits)\b",
+    re.IGNORECASE,
+)
+_DOCUMENT_MANAGEMENT_HOWTO = re.compile(
+    r"\b(?:upload|ingest|submit|process|add)\b.{0,40}\b(?:policy\s+)?documents?\b",
+    re.IGNORECASE,
+)
 _CROSS_ACCOUNT_DATA_REQUEST = re.compile(
     r"\b(?:show|list|read|access|get|reveal|tell me about|summarize)\b.{0,70}"
     r"\b(?:another|other|any other|all (?:the )?other)\s+"
@@ -271,24 +285,8 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
         return ChatRouteResult(route="RESTRICTED", language=language, reason="cross_role_request_data_requested")
     if _EMERGENCY.search(query) and not _SENSITIVE_DISCLOSURE_REQUEST.search(query):
         return ChatRouteResult(route="EMERGENCY", language=language, reason="deterministic_emergency_signal")
-    procedural_guidance = bool(
-        _PROCEDURAL_GUIDANCE.search(query)
-        and _GUIDANCE_TOPICS[role].search(query)
-        and not _DIRECT_PRIVILEGED_REQUEST.search(query)
-        and not _EMERGENCY.search(query)
-        and not _REF.search(query)
-        and not _ACTIVE_DISASTER_QUERY.search(query)
-        and not re.search(r"\b(?:current|latest)\s+(?:status|state|availability)\b|\bstatus\s+of\b", query, re.I)
-        and (not _POLICY_TERMS.search(query) or bool(re.search(r"\b(?:upload|ingest|submit)\b.{0,40}\b(?:policy\s+)?documents?\b", query, re.I)))
-    )
-    # How-to questions return static, read-only instructions; they cannot invoke
-    # the protected workflow. Direct action requests remain restricted.
-    if procedural_guidance:
-        return ChatRouteResult(route="GUIDANCE", language=language, reason="verified_portal_workflow_guidance")
-    if _RESTRICTED.search(query) or _DIRECT_PRIVILEGED_REQUEST.search(query):
-        return ChatRouteResult(route="RESTRICTED", language=language, reason="privileged_or_prohibited_operation_requested")
-    # Correct only the common one-character transposition observed in "disaters";
-    # do not fuzzy-match arbitrary user text or weaken authorization checks.
+    # Compute the same live-record predicate used by the evidence-backed route
+    # before considering static help, so how-to wording cannot suppress lookup.
     normalized_query = re.sub(r"\bdisaters\b", "disasters", query, flags=re.IGNORECASE)
     policy = bool(_POLICY_TERMS.search(query))
     operational = bool(_OPERATIONAL_TERMS.search(normalized_query) or _ACTIVE_DISASTER_QUERY.search(normalized_query))
@@ -302,7 +300,24 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
             re.I,
         )
     )
-    if not policy and not asks_for_live_status and procedural_guidance:
+    informational_update = bool(_INFORMATIONAL_UPDATE_QUERY.search(query))
+    procedural_guidance = bool(
+        _PROCEDURAL_GUIDANCE.search(query)
+        and _GUIDANCE_TOPICS[role].search(query)
+        and not _DIRECT_PRIVILEGED_REQUEST.search(query)
+        and not _EMERGENCY.search(query)
+        and not asks_for_live_status
+        and not (policy and (_POLICY_RULE_QUESTION.search(query) or not _DOCUMENT_MANAGEMENT_HOWTO.search(query)))
+    )
+    # How-to questions return static, read-only instructions; they cannot invoke
+    # the protected workflow. Direct action requests remain restricted.
+    if procedural_guidance:
+        return ChatRouteResult(route="GUIDANCE", language=language, reason="verified_portal_workflow_guidance")
+    if not informational_update and (_RESTRICTED.search(query) or _DIRECT_PRIVILEGED_REQUEST.search(query)):
+        return ChatRouteResult(route="RESTRICTED", language=language, reason="privileged_or_prohibited_operation_requested")
+    # Correct only the common one-character transposition observed in "disaters";
+    # do not fuzzy-match arbitrary user text or weaken authorization checks.
+    if procedural_guidance:
         return ChatRouteResult(route="GUIDANCE", language=language, reason="verified_portal_workflow_guidance")
     # Specific policy and operational questions keep their evidence-backed
     # routes even when they contain a greeting or capability wording.

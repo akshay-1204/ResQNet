@@ -130,6 +130,24 @@ def test_guidance_changes_preserve_execution_evidence_and_emergency_precedence(q
     assert chatbot.classify_chat_query(question, "ADMIN").route == expected_route
 
 
+@pytest.mark.parametrize(
+    ("role", "question", "expected_route", "expected_tool"),
+    [
+        ("CITIZEN", "How do I check what is my request status?", "OPERATIONAL", "my_request_status"),
+        ("ADMIN", "Update me on relief requests", "OPERATIONAL", "admin_request_overview"),
+        ("CITIZEN", "Please update me on my request", "OPERATIONAL", "my_request_status"),
+        ("ADMIN", "How do I submit documents according to the official relief policy?", "RAG", None),
+    ],
+)
+def test_static_guidance_preserves_live_record_and_policy_evidence_queries(
+    role, question, expected_route, expected_tool,
+):
+    result = chatbot.classify_chat_query(question, role)
+    assert result.route == expected_route
+    if expected_tool:
+        assert expected_tool in result.requested_tools
+
+
 @pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
 @pytest.mark.parametrize("question", [
     "What should you do during an earthquake?",
