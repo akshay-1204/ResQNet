@@ -321,7 +321,8 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
             tools.append("admin_responder_eligibility")
             if re.search(r"relief response|overall response", query, re.I):
                 tools.append("admin_request_overview")
-        if asks_for_overview or not tools:
+        active_disaster_lookup = bool(_ACTIVE_DISASTER_QUERY.search(normalized_query))
+        if asks_for_overview or (not tools and not active_disaster_lookup):
             tools.append("admin_operational_overview")
     else:
         tools = []
