@@ -299,8 +299,6 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
                            ("distribution|delivered|distributed", "my_distribution_summary")):
             if re.search(term, query, re.I):
                 tools.append(tool)
-    elif role == "ADMIN" and operational and _ACTIVE_DISASTER_QUERY.search(normalized_query):
-        tools = ["active_disasters"]
     elif role == "ADMIN" and operational:
         tools = []
         if re.search(r"approval|pending review", query, re.I):
@@ -316,7 +314,7 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
         if re.search(r"volunteer|responder|ngo|organization", query, re.I) or "VOL" in _refs(query) or "NGO" in _refs(query):
             tools.append("admin_responder_eligibility")
         asks_for_overview = bool(re.search(
-            r"overview|statistics|summar(?:y|ize)|situation|active disasters?|capacity|counts",
+            r"overview|statistics|summar(?:y|ize)|situation|capacity|counts",
             query, re.I,
         ))
         if asks_for_overview and re.search(r"relief response|overall response|current situation", query, re.I):
@@ -1399,7 +1397,9 @@ def execute_chat_turn(
     def answer_node(state: ChatState) -> dict:
         route = state["route_result"]
         evidence = state.get("evidence", {})
+        normalized_query = re.sub(r"\bdisaters\b", "disasters", state["query"], flags=re.I)
         if (route.route == "OPERATIONAL" and route.requested_tools == ["active_disasters"]
+                and _ACTIVE_DISASTER_QUERY.search(normalized_query)
                 and not evidence.get("limitations")):
             facts = evidence.get("operational_facts", [])
             sources = evidence.get("operational_sources", [])

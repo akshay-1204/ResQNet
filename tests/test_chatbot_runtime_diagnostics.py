@@ -167,6 +167,43 @@ def test_active_disaster_nonempty_summary_respects_selected_language(language, e
     assert expected in answer
 
 
+@pytest.mark.parametrize(("question", "expected_tools"), [
+    ("List active disasters and pending approvals", {"active_disasters", "admin_pending_approvals"}),
+    ("Show active disasters and the relief request queue", {"active_disasters", "admin_request_overview"}),
+])
+def test_admin_active_disaster_queries_preserve_other_requested_tools(question, expected_tools):
+    route = chatbot.classify_chat_query(question, "ADMIN")
+    assert route.route == "OPERATIONAL"
+    assert expected_tools.issubset(set(route.requested_tools))
+
+
+def test_admin_active_disaster_attribute_question_does_not_use_list_only_fast_path(monkeypatch):
+    route = chatbot.classify_chat_query(
+        "What assistance categories are supported for the active disaster?", "ADMIN"
+    )
+    assert route.route == "OPERATIONAL"
+    assert "active_disasters" in route.requested_tools
+    captured = []
+
+    def answer(_db, _user, state):
+        captured.append(state["evidence"]["operational_facts"])
+        return {"answer": "Synthetic supported categories: food and water.",
+                "response_status": "COMPLETED", "answer_source": "MODEL"}
+
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "_tool_facts", lambda *_args: (
+        [{"reference": "RSQ-DIS-TEST", "supported_categories": ["FOOD", "WATER"]}], [], [],
+    ))
+    monkeypatch.setattr(chatbot, "_answer_with_provider", answer)
+    output = chatbot.execute_chat_turn(
+        db=None, user=SimpleNamespace(role="ADMIN"), organization=None,
+        text="What assistance categories are supported for the active disaster?",
+        language="en", history=[],
+    )
+    assert output["answer"] == "Synthetic supported categories: food and water."
+    assert captured and captured[0][0]["supported_categories"] == ["FOOD", "WATER"]
+
+
 def test_mixed_operational_facts_do_not_trigger_disaster_only_fast_path(monkeypatch):
     route = chatbot.ChatRouteResult(route="OPERATIONAL", language="en", reason="authorized_operational_query",
                                     requested_tools=["active_disasters", "my_request_status"])
