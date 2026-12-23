@@ -29,7 +29,13 @@ def account_changed(previous_user_id, restored_user_id) -> bool:
     )
 
 
-def browser_auth(mode: str, *, portal: str | None = None, key: str):
+def browser_auth(
+    mode: str,
+    *,
+    portal: str | None = None,
+    expires_in: int | None = None,
+    key: str,
+):
     """Render the small browser bridge; never pass refresh credentials to it.
 
     The iframe reads only a non-secret per-tab portal hint from sessionStorage.
@@ -40,6 +46,7 @@ def browser_auth(mode: str, *, portal: str | None = None, key: str):
     return _browser_auth_component(
         mode=mode,
         portal=_PORTAL_KEYS.get((portal or "").lower(), ""),
+        expires_in=expires_in,
         api_base=api_base,
         key=key,
         default=None,

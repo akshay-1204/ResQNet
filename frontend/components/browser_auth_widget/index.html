@@ -140,7 +140,8 @@
           // This is an untrusted, non-secret routing hint. No token or other
           // credential is written to localStorage or sessionStorage.
           sessionStorage.setItem("resqnet_portal_hint", portal);
-          send({kind: "authenticated", portal, access_token: result.access_token, role: result.role});
+          send({kind: "authenticated", portal, access_token: result.access_token, role: result.role,
+            expires_in: result.expires_in});
           activePortal = portal;
           startRefreshMonitor(base, portal, result.expires_in);
           status.textContent = "Signed in.";
@@ -171,6 +172,14 @@
         lastRender = signature;
         return;
       }
+      if (mode === "monitor" && allowedPortals.has(portal)) {
+        if (activePortal !== portal) {
+          activePortal = portal;
+          startRefreshMonitor(base, portal, args.expires_in);
+        }
+        setFrameHeight(1);
+        return;
+      }
       if (mode === "restore") {
         const hint = (sessionStorage.getItem("resqnet_portal_hint") || "").toLowerCase();
         if (!allowedPortals.has(hint)) {
@@ -182,10 +191,12 @@
         if (activePortal === hint) return;
         activePortal = hint;
         try {
-          let response = await refreshRequest(base, hint);
-          if (response.status === 409) {
-            await new Promise((resolve) => setTimeout(resolve, 150));
+          let response;
+          const retryDelays = [150, 300, 600];
+          for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
             response = await refreshRequest(base, hint);
+            if (response.status !== 409 || attempt === retryDelays.length) break;
+            await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
           }
           if (!response.ok) {
             if (response.status === 409 || response.status >= 500 || response.status === 429) {
@@ -206,7 +217,8 @@
             activePortal = "";
             return;
           }
-          send({kind: "authenticated", portal: hint, access_token: result.access_token, role: result.role});
+          send({kind: "authenticated", portal: hint, access_token: result.access_token, role: result.role,
+            expires_in: result.expires_in});
           startRefreshMonitor(base, hint, result.expires_in);
         } catch (_) {
           activePortal = "";

@@ -29,11 +29,12 @@ def test_browser_component_uses_only_a_nonsecret_per_tab_role_hint():
     assert "navigator.locks" in source
 
 
-def test_browser_logout_serializes_with_same_role_refreshes_across_tabs():
+def test_browser_refresh_retries_rotation_races_and_logout_serializes_across_tabs():
     source = WIDGET.read_text(encoding="utf-8")
     assert 'navigator.locks.request("resqnet-auth-refresh-" + portal, sendLogout)' in source
     assert "if (response.status === 409) return" in source
-    assert "setTimeout(resolve, 150)" in source
+    assert "const retryDelays = [150, 300, 600]" in source
+    assert "attempt <= retryDelays.length" in source
 
 
 def test_login_component_sets_a_usable_role_specific_frame_height():
@@ -47,6 +48,18 @@ def test_streamlit_keeps_access_tokens_server_side_and_no_refresh_token():
     assert 'st.session_state["refresh_token"]' not in app_source
     assert 'st.session_state["refresh_token"]' not in client_source
     assert 'st.session_state["access_token"] = access' in app_source
+
+
+def test_successful_login_skips_only_the_redundant_restore_on_its_next_rerun():
+    app_source = FRONTEND_APP.read_text(encoding="utf-8")
+    assert 'st.session_state["browser_auth_skip_restore_once"] = True' in app_source
+    assert 'st.session_state.pop("browser_auth_skip_restore_once", False)' in app_source
+    assert 'if portal_key == "administrator":' in app_source
+    assert 'portal_key = "admin"' in app_source
+    assert 'browser_auth(\n                "monitor",' in app_source
+    assert 'if (mode === "monitor" && allowedPortals.has(portal))' in WIDGET.read_text(encoding="utf-8")
+    assert 'startRefreshMonitor(base, portal, args.expires_in)' in WIDGET.read_text(encoding="utf-8")
+    assert 'expires_in: result.expires_in' in WIDGET.read_text(encoding="utf-8")
 
 
 def test_browser_component_protocol_is_versioned_and_sends_to_its_parent_origin():
