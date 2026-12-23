@@ -45,7 +45,7 @@ def build_chat_graph(
 
     def route(state: ChatState) -> str:
         selected = state["route_result"].route
-        if selected in {"CAPABILITY", "EMERGENCY", "RESTRICTED", "CLARIFICATION"}:
+        if selected in {"CAPABILITY", "GUIDANCE", "EMERGENCY", "RESTRICTED", "CLARIFICATION"}:
             return "deterministic_response"
         return "gather_authorized_evidence"
 

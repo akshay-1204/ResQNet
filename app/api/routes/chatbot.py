@@ -25,6 +25,10 @@ from app.services.chatbot_service import (
 router = APIRouter(prefix="/chat", tags=["Role-based AI Assistants"])
 logger = logging.getLogger(__name__)
 TURN_STALE_AFTER = timedelta(minutes=2)
+_PUBLIC_CHAT_ROUTES = frozenset({
+    "RAG", "OPERATIONAL", "HYBRID", "GENERAL", "CAPABILITY", "GUIDANCE",
+    "EMERGENCY", "CLARIFICATION", "RESTRICTED",
+})
 
 
 def _active_identity(db: Session, user: User) -> tuple[str, Organization | None]:
@@ -70,7 +74,7 @@ def _turn_response(conversation: ChatConversation, user_message: ChatMessage,
                    assistant_message: ChatMessage, *, pending_seconds: int | None = None) -> ChatTurnResponse:
     metadata = assistant_message.source_metadata if isinstance(assistant_message.source_metadata, dict) else {}
     route = assistant_message.query_route or "CLARIFICATION"
-    if route not in {"RAG", "OPERATIONAL", "HYBRID", "GENERAL", "EMERGENCY", "CLARIFICATION", "RESTRICTED"}:
+    if route not in _PUBLIC_CHAT_ROUTES:
         route = "CLARIFICATION"
     return ChatTurnResponse(
         conversation_id=conversation.id, turn_id=UUID(assistant_message.turn_id),

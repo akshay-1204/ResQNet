@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
 
@@ -81,6 +82,112 @@ def test_capability_execution_skips_retrieval_and_provider(role, monkeypatch):
     assert output["response_status"] == "COMPLETED"
     assert output["metadata"]["answer_source"] == "DETERMINISTIC_CAPABILITY"
     assert output["metadata"]["citations"] == []
+
+
+@pytest.mark.parametrize(
+    ("role", "question", "expected_phrase"),
+    [
+        ("CITIZEN", "What should I include in a relief request?", "Request relief"),
+        ("CITIZEN", "How do I submit an assistance request?", "Request relief"),
+        ("VOLUNTEER", "How do I respond to an assignment?", "My assignments"),
+        ("VOLUNTEER", "What can I do after an assignment is offered?", "Accept or Decline"),
+        ("NGO", "How can our organization offer resources?", "Support offers"),
+        ("NGO", "How do I offer our available inventory?", "Support offers"),
+        ("ADMIN", "How do I review an allocation proposal?", "Human approvals"),
+        ("ADMIN", "Where do I manage knowledge documents?", "Documents and knowledge base"),
+    ],
+)
+def test_role_specific_application_how_to_uses_grounded_deterministic_guidance(
+    role, question, expected_phrase, monkeypatch,
+):
+    route = chatbot.classify_chat_query(question, role)
+    assert route.route == "GUIDANCE"
+    assert route.reason == "verified_portal_workflow_guidance"
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Verified portal guidance must not call retrieval or a provider")
+
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "_tool_facts", forbidden)
+    monkeypatch.setattr(chatbot, "_retrieval_context", forbidden)
+    monkeypatch.setattr(chatbot, "get_nvidia_chat_model", forbidden)
+    monkeypatch.setattr(chatbot, "_generate_chat_answer", forbidden)
+    output = chatbot.execute_chat_turn(
+        db=None, user=SimpleNamespace(role=role), organization=None,
+        text=question, language="en", history=[],
+    )
+    assert output["response_status"] == "COMPLETED"
+    assert output["metadata"]["answer_source"] == "DETERMINISTIC_GUIDANCE"
+    assert expected_phrase.lower() in output["answer"].lower()
+    assert output["metadata"]["citations"] == []
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+@pytest.mark.parametrize("question", ["do we have disaters", "Are there any active disasters?"])
+def test_active_disaster_paraphrases_and_observed_typo_use_authorized_records(role, question):
+    result = chatbot.classify_chat_query(question, role)
+    assert result.route == "OPERATIONAL"
+    assert "active_disasters" in result.requested_tools
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+@pytest.mark.parametrize("facts", [
+    [],
+    [{"reference": "RSQ-DIS-TEST", "name": "Synthetic flood", "type": "FLOOD",
+      "status": "ACTIVE", "severity": "HIGH", "district": "Synthetic district"}],
+])
+def test_active_disaster_answers_use_query_results_without_provider(role, facts, monkeypatch):
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "_tool_facts", lambda *_args: (facts, [{"reference": "O1"}] if facts else [], []))
+    monkeypatch.setattr(chatbot, "_retrieval_context", lambda *_args: (_ for _ in ()).throw(AssertionError("No RAG for operational status")))
+    monkeypatch.setattr(chatbot, "_generate_chat_answer", lambda *_args: (_ for _ in ()).throw(AssertionError("No provider required")))
+    output = chatbot.execute_chat_turn(
+        db=None, user=SimpleNamespace(role=role), organization=None,
+        text="do we have disaters", language="en", history=[],
+    )
+    assert output["route"] == "OPERATIONAL"
+    assert output["response_status"] == "COMPLETED"
+    assert output["metadata"]["answer_source"] == "DETERMINISTIC_OPERATIONAL"
+    if facts:
+        assert "Synthetic flood" in output["answer"]
+    else:
+        assert "No active disaster records" in output["answer"]
+
+
+def test_live_disaster_query_does_not_claim_a_worldwide_real_time_feed():
+    assert "worldwide real-time disaster feed" in chatbot._deterministic_evidence_summary(
+        "OPERATIONAL", [{"snapshot_at": "synthetic", "active_disasters": 0}], [], [], "en"
+    ).lower()
+
+
+def test_procedural_guidance_keeps_emergency_restricted_and_policy_precedence():
+    assert chatbot.classify_chat_query("How do I request emergency rescue right now?", "CITIZEN").route == "EMERGENCY"
+    assert chatbot.classify_chat_query("How do I approve this allocation?", "CITIZEN").route == "RESTRICTED"
+    assert chatbot.classify_chat_query("How do I find the official relief policy?", "CITIZEN").route == "RAG"
+
+
+def test_admin_rag_without_evidence_explains_admin_review_path_without_fabrication():
+    output = chatbot._answer_with_provider(
+        db=None, user=SimpleNamespace(role="ADMIN"),
+        state={"route_result": chatbot.ChatRouteResult(route="RAG", language="en", reason="policy_question"),
+               "query": "Which policy sources apply to this disaster?", "history": [], "evidence": {}},
+    )
+    assert output["response_status"] == "FALLBACK"
+    assert output["safe_error"] == "POLICY_EVIDENCE_UNAVAILABLE"
+    assert "Documents and knowledge base" in output["answer"]
+    assert output["citations"] == []
+    assert "applies" in output["answer"]
+
+
+def test_internal_citation_labels_are_not_user_input_requirements():
+    prompt = chatbot._system_prompt("NGO", "en")
+    assert "never ask a user to provide them" in prompt
+
+
+def test_api_route_serialization_preserves_deterministic_guidance_route():
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "routes" / "chatbot.py").read_text(encoding="utf-8")
+    assert '"EMERGENCY", "CLARIFICATION", "RESTRICTED"' in source
+    assert '"RAG", "OPERATIONAL", "HYBRID", "GENERAL", "CAPABILITY", "GUIDANCE"' in source
 
 
 @pytest.mark.parametrize(
