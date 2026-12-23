@@ -44,7 +44,7 @@
       base + "/auth/browser/" + encodeURIComponent(portal) + "/" + action;
     const refreshRequest = async (base, portal) => {
       const request = () => fetch(endpoint(base, portal, "refresh"), {
-        method: "POST", credentials: "include", cache: "no-store"
+        method: "POST", credentials: "include", cache: "no-store", keepalive: true
       });
       if (navigator.locks?.request) {
         return navigator.locks.request("resqnet-auth-refresh-" + portal, request);
@@ -75,8 +75,7 @@
       }, interval * 1000);
     };
     const safeLoginMessage = (status) => {
-      if (status === 401) return "The email, password, or Administrator authenticator code was not accepted.";
-      if (status === 403) return "This account belongs to a different portal or needs the required Administrator security setup.";
+      if (status === 401 || status === 403) return "The sign-in details or required security verification were not accepted.";
       if (status === 429) return "Too many sign-in attempts. Wait before trying again.";
       return "Sign-in is temporarily unavailable. Try again.";
     };
@@ -127,6 +126,7 @@
           if (mfa) mfa.value = "";
           if (!response.ok) {
             status.textContent = safeLoginMessage(response.status);
+            send({kind: "login_failed", portal});
             button.disabled = false;
             return;
           }
@@ -134,6 +134,7 @@
           if (!result || typeof result.access_token !== "string" ||
               result.role !== portalRole(portal)) {
             status.textContent = "The sign-in service returned an invalid session.";
+            send({kind: "login_failed", portal});
             button.disabled = false;
             return;
           }
@@ -149,6 +150,7 @@
           password.value = "";
           if (mfa) mfa.value = "";
           status.textContent = "ResQNet is temporarily unavailable. Try again.";
+          send({kind: "login_failed", portal});
           button.disabled = false;
         }
       });

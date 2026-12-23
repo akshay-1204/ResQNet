@@ -27,6 +27,7 @@ def test_browser_component_uses_only_a_nonsecret_per_tab_role_hint():
     )
     assert "credentials: \"include\"" in source
     assert "navigator.locks" in source
+    assert "cache: \"no-store\", keepalive: true" in source
 
 
 def test_browser_refresh_retries_rotation_races_and_logout_serializes_across_tabs():
@@ -48,6 +49,27 @@ def test_streamlit_keeps_access_tokens_server_side_and_no_refresh_token():
     assert 'st.session_state["refresh_token"]' not in app_source
     assert 'st.session_state["refresh_token"]' not in client_source
     assert 'st.session_state["access_token"] = access' in app_source
+
+
+def test_browser_login_failure_is_reported_to_streamlit_and_persisted_safely():
+    app_source = FRONTEND_APP.read_text(encoding="utf-8")
+    component_source = WIDGET.read_text(encoding="utf-8")
+    assert 'send({kind: "login_failed", portal})' in component_source
+    assert 'auth_result.get("kind") == "login_failed"' in app_source
+    assert 'st.session_state[f"login_failure_notice_{portal}"] = failure' in app_source
+    assert 'login_failure = st.session_state.pop(f"login_failure_notice_{portal}", None)' in app_source
+    assert "login_failure_message(expected_role)" in app_source
+    assert "This account belongs to a different portal" not in component_source
+
+
+@pytest.mark.parametrize("role", ["CITIZEN", "VOLUNTEER", "NGO", "ADMIN"])
+def test_login_failure_message_is_sanitized_and_does_not_enumerate_accounts(role):
+    from components.portal_access import login_failure_message
+
+    message = login_failure_message(role)
+    assert "incorrect" in message.lower()
+    assert "different portal" not in message.lower()
+    assert "email" in message.lower()
 
 
 def test_successful_login_skips_only_the_redundant_restore_on_its_next_rerun():

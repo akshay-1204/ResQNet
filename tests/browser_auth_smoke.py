@@ -138,13 +138,29 @@ async def _wait_for_login_frame(page):
     raise AssertionError("Expected sign-in form did not render")
 
 
-async def _login(page, portal: str, account_key: str):
+async def _login(page, portal: str, account_key: str, *, check_invalid_then_success: bool = False):
     _, label = PORTALS[portal]
     email, _, _ = ACCOUNTS[account_key]
     await page.goto(ORIGIN, wait_until="domcontentloaded")
     await page.get_by_role("button", name=f"Continue as {label}").click()
     frame = await _wait_for_login_frame(page)
     await frame.locator('input[name="email"]').fill(email)
+    if check_invalid_then_success:
+        await frame.locator('input[name="password"]').fill("synthetic-invalid-password")
+        if portal == "admin":
+            await frame.locator('input[name="mfa_code"]').fill(_mfa_code())
+        async with page.expect_response(
+            lambda response: f"/auth/browser/{portal}/login" in response.url
+        ) as rejected_info:
+            await frame.locator('button[type="submit"]').click()
+        if (await rejected_info.value).status not in {401, 403}:
+            raise AssertionError("Synthetic invalid login was not rejected")
+        await page.get_by_role("alert").filter(has_text="incorrect").wait_for(timeout=15000)
+        if await page.locator(".rq-role-pill").count():
+            raise AssertionError("Invalid credentials reached an authenticated dashboard")
+        print(f"BROWSER_LOGIN_FAILURE_FEEDBACK_{portal.upper()}=PASS")
+        frame = await _wait_for_login_frame(page)
+        await frame.locator('input[name="email"]').fill(email)
     await frame.locator('input[name="password"]').fill(PASSWORD)
     if portal == "admin":
         await frame.locator('input[name="mfa_code"]').fill(_mfa_code())
@@ -314,7 +330,8 @@ async def run_browser_checks() -> None:
         await frame.locator('input[name="email"]').fill(ACCOUNTS["volunteer"][0])
         await frame.locator('input[name="password"]').fill(PASSWORD)
         await frame.locator('button[type="submit"]').click()
-        await frame.get_by_role("status").filter(has_text="different portal").wait_for(timeout=15000)
+        await frame.get_by_role("status").filter(has_text="not accepted").wait_for(timeout=15000)
+        await wrong_role.get_by_role("alert").filter(has_text="incorrect").wait_for(timeout=15000)
         if await wrong_role.locator(".rq-role-pill").count():
             raise AssertionError("A mismatched role reached a portal dashboard")
         if any(item["name"] == "resqnet_refresh_citizen" for item in await context.cookies()):
@@ -338,7 +355,7 @@ async def run_browser_checks() -> None:
                 await frame.get_by_role("status").filter(has_text="not accepted").wait_for(timeout=15000)
                 if any(item["name"] == "resqnet_refresh_admin" for item in await context.cookies()):
                     raise AssertionError("Rejected Administrator MFA attempt created a session cookie")
-            access_token = await _login(page, portal, account)
+            access_token = await _login(page, portal, account, check_invalid_then_success=True)
             if portal != "admin":
                 denied = await context.request.get(
                     "http://127.0.0.1:8000/users/",

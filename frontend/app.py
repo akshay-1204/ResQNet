@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 import streamlit as st
 
-from components.portal_access import normalize_public_role, pages_for_role, portal_for_role
+from components.portal_access import login_failure_message, normalize_public_role, pages_for_role, portal_for_role
 from components.browser_auth import account_changed, browser_auth
 from components.auth_navigation import (
     apply_auth_transition,
@@ -117,6 +117,13 @@ def _portal_auth(portal: str) -> None:
 
     if section == "Sign in":
         auth_result = browser_auth("login", portal=portal, key=f"browser-login-{portal}")
+        if isinstance(auth_result, dict) and auth_result.get("kind") == "login_failed":
+            # The browser component reports only a coarse failure event. Keep
+            # feedback in Streamlit session state so the message survives the
+            # component-triggered rerun; never reflect server details or email.
+            failure = login_failure_message(expected_role)
+            st.session_state[f"login_failure_notice_{portal}"] = failure
+            st.error(failure)
         if isinstance(auth_result, dict) and auth_result.get("kind") == "authenticated":
             access = auth_result.get("access_token")
             if auth_result.get("role") != expected_role or not isinstance(access, str) or not access:
