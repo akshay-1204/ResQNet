@@ -182,10 +182,12 @@
         if (activePortal === hint) return;
         activePortal = hint;
         try {
-          let response = await refreshRequest(base, hint);
-          if (response.status === 409) {
-            await new Promise((resolve) => setTimeout(resolve, 150));
+          let response;
+          const retryDelays = [150, 300, 600];
+          for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
             response = await refreshRequest(base, hint);
+            if (response.status !== 409 || attempt === retryDelays.length) break;
+            await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
           }
           if (!response.ok) {
             if (response.status === 409 || response.status >= 500 || response.status === 429) {

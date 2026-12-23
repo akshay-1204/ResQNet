@@ -29,11 +29,12 @@ def test_browser_component_uses_only_a_nonsecret_per_tab_role_hint():
     assert "navigator.locks" in source
 
 
-def test_browser_logout_serializes_with_same_role_refreshes_across_tabs():
+def test_browser_refresh_retries_rotation_races_and_logout_serializes_across_tabs():
     source = WIDGET.read_text(encoding="utf-8")
     assert 'navigator.locks.request("resqnet-auth-refresh-" + portal, sendLogout)' in source
     assert "if (response.status === 409) return" in source
-    assert "setTimeout(resolve, 150)" in source
+    assert "const retryDelays = [150, 300, 600]" in source
+    assert "attempt <= retryDelays.length" in source
 
 
 def test_login_component_sets_a_usable_role_specific_frame_height():
