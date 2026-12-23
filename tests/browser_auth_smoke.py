@@ -196,7 +196,7 @@ async def _sign_out(page):
     # accessible and exercises the same real browser control without a DOM
     # click that would bypass hit-testing.
     await button.focus(timeout=15000)
-    if not await button.is_focused():
+    if not await button.evaluate("element => element === document.activeElement"):
         raise AssertionError("Sign out control could not receive keyboard focus")
     await page.keyboard.press("Enter")
 
