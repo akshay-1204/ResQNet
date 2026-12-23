@@ -360,7 +360,7 @@ async def run_browser_checks() -> None:
             if re.search(r"access_token|refresh_token|CI-Browser-Synthetic-Only", storage["local"] + storage["session"], re.I):
                 raise AssertionError("Browser storage contains an authentication credential")
 
-            if portal == "citizen":
+            if portal in {"citizen", "admin"}:
                 await _assert_idle_access_token_refresh(page, portal)
             await _hard_refresh(page, portal)
             await _assert_session_cookie(context, portal)

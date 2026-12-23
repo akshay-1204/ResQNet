@@ -156,7 +156,10 @@ def _portal_auth(portal: str) -> None:
                         # after rotation and leave the browser with a stale
                         # cookie.
                         st.session_state["browser_auth_skip_restore_once"] = True
-                        st.session_state["browser_auth_portal"] = portal.lower()
+                        portal_key = portal.lower()
+                        if portal_key == "administrator":
+                            portal_key = "admin"
+                        st.session_state["browser_auth_portal"] = portal_key
                         st.session_state["browser_auth_expires_in"] = auth_result.get("expires_in", 1800)
                         st.session_state["browser_auth_restore_epoch"] = st.session_state.get("browser_auth_restore_epoch", 0) + 1
                         st.rerun()

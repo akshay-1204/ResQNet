@@ -54,6 +54,8 @@ def test_successful_login_skips_only_the_redundant_restore_on_its_next_rerun():
     app_source = FRONTEND_APP.read_text(encoding="utf-8")
     assert 'st.session_state["browser_auth_skip_restore_once"] = True' in app_source
     assert 'st.session_state.pop("browser_auth_skip_restore_once", False)' in app_source
+    assert 'if portal_key == "administrator":' in app_source
+    assert 'portal_key = "admin"' in app_source
     assert 'browser_auth(\n                "monitor",' in app_source
     assert 'if (mode === "monitor" && allowedPortals.has(portal))' in WIDGET.read_text(encoding="utf-8")
     assert 'startRefreshMonitor(base, portal, args.expires_in)' in WIDGET.read_text(encoding="utf-8")
