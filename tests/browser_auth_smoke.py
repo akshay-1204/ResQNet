@@ -258,7 +258,7 @@ async def _assert_idle_access_token_refresh(page, portal: str) -> None:
         raise AssertionError("Idle browser session did not renew its access token")
     sidebar = page.locator('section[data-testid="stSidebar"]')
     await _open_sidebar(page)
-    await sidebar.locator('[role="radio"]').first.click(timeout=15000)
+    await sidebar.get_by_text("Overview", exact=True).click(timeout=15000)
     await page.locator(".rq-role-pill").filter(
         has_text=f"{PORTALS[portal][1]} workspace"
     ).wait_for(timeout=30000)
