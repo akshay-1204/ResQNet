@@ -57,6 +57,7 @@ def test_successful_login_skips_only_the_redundant_restore_on_its_next_rerun():
     assert 'browser_auth(\n                "monitor",' in app_source
     assert 'if (mode === "monitor" && allowedPortals.has(portal))' in WIDGET.read_text(encoding="utf-8")
     assert 'startRefreshMonitor(base, portal, args.expires_in)' in WIDGET.read_text(encoding="utf-8")
+    assert 'expires_in: result.expires_in' in WIDGET.read_text(encoding="utf-8")
 
 
 def test_browser_component_protocol_is_versioned_and_sends_to_its_parent_origin():

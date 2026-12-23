@@ -140,7 +140,8 @@
           // This is an untrusted, non-secret routing hint. No token or other
           // credential is written to localStorage or sessionStorage.
           sessionStorage.setItem("resqnet_portal_hint", portal);
-          send({kind: "authenticated", portal, access_token: result.access_token, role: result.role});
+          send({kind: "authenticated", portal, access_token: result.access_token, role: result.role,
+            expires_in: result.expires_in});
           activePortal = portal;
           startRefreshMonitor(base, portal, result.expires_in);
           status.textContent = "Signed in.";
@@ -216,7 +217,8 @@
             activePortal = "";
             return;
           }
-          send({kind: "authenticated", portal: hint, access_token: result.access_token, role: result.role});
+          send({kind: "authenticated", portal: hint, access_token: result.access_token, role: result.role,
+            expires_in: result.expires_in});
           startRefreshMonitor(base, hint, result.expires_in);
         } catch (_) {
           activePortal = "";
