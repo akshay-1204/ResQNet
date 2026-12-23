@@ -27,6 +27,7 @@ def test_browser_component_uses_only_a_nonsecret_per_tab_role_hint():
     )
     assert "credentials: \"include\"" in source
     assert "navigator.locks" in source
+    assert "cache: \"no-store\", keepalive: true" in source
 
 
 def test_browser_refresh_retries_rotation_races_and_logout_serializes_across_tabs():

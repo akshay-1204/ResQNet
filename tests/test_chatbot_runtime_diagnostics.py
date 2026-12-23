@@ -91,6 +91,7 @@ def test_capability_execution_skips_retrieval_and_provider(role, monkeypatch):
         ("CITIZEN", "How do I submit an assistance request?", "Request relief"),
         ("VOLUNTEER", "How do I respond to an assignment?", "My assignments"),
         ("VOLUNTEER", "What can I do after an assignment is offered?", "Accept or Decline"),
+        ("VOLUNTEER", "How do I set my availability?", "Availability status"),
         ("NGO", "How can our organization offer resources?", "Support offers"),
         ("NGO", "How do I offer our available inventory?", "Support offers"),
         ("ADMIN", "How do I review an allocation proposal?", "Human approvals"),
@@ -167,6 +168,14 @@ def test_active_disaster_nonempty_summary_respects_selected_language(language, e
     assert expected in answer
 
 
+def test_mixed_procedural_and_current_request_status_uses_authorized_lookup():
+    route = chatbot.classify_chat_query(
+        "How can I track my request RSQ-REQ-000001 and what is its current status?", "CITIZEN"
+    )
+    assert route.route == "OPERATIONAL"
+    assert "my_request_status" in route.requested_tools
+
+
 @pytest.mark.parametrize(("question", "expected_tools"), [
     ("List active disasters and pending approvals", {"active_disasters", "admin_pending_approvals"}),
     ("Show active disasters and the relief request queue", {"active_disasters", "admin_request_overview"}),
@@ -202,6 +211,35 @@ def test_admin_active_disaster_attribute_question_does_not_use_list_only_fast_pa
     )
     assert output["answer"] == "Synthetic supported categories: food and water."
     assert captured and captured[0][0]["supported_categories"] == ["FOOD", "WATER"]
+
+
+@pytest.mark.parametrize(("question", "expected_filters"), [
+    ("Show disaster RSQ-DIS-000001", 1),
+    ("Show active disaster RSQ-DIS-000001", 2),
+])
+def test_admin_disaster_reference_filter_requires_explicit_active_intent(question, expected_filters):
+    class Query:
+        def __init__(self):
+            self.filters = []
+
+        def filter(self, condition):
+            self.filters.append(condition)
+            return self
+
+        def order_by(self, *_args):
+            return self
+
+        def limit(self, _count):
+            return self
+
+        def all(self):
+            return []
+
+    query = Query()
+    chatbot._active_disasters(
+        SimpleNamespace(query=lambda _model: query), SimpleNamespace(role="ADMIN"), question
+    )
+    assert len(query.filters) == expected_filters
 
 
 def test_mixed_operational_facts_do_not_trigger_disaster_only_fast_path(monkeypatch):

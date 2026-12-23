@@ -44,7 +44,7 @@
       base + "/auth/browser/" + encodeURIComponent(portal) + "/" + action;
     const refreshRequest = async (base, portal) => {
       const request = () => fetch(endpoint(base, portal, "refresh"), {
-        method: "POST", credentials: "include", cache: "no-store"
+        method: "POST", credentials: "include", cache: "no-store", keepalive: true
       });
       if (navigator.locks?.request) {
         return navigator.locks.request("resqnet-auth-refresh-" + portal, request);

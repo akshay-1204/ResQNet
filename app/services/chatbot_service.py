@@ -260,7 +260,18 @@ def classify_chat_query(query: str, role: str, selected_language: str = "auto") 
     normalized_query = re.sub(r"\bdisaters\b", "disasters", query, flags=re.IGNORECASE)
     policy = bool(_POLICY_TERMS.search(query))
     operational = bool(_OPERATIONAL_TERMS.search(normalized_query) or _ACTIVE_DISASTER_QUERY.search(normalized_query))
-    if not policy and _PROCEDURAL_GUIDANCE.search(query) and _GUIDANCE_TOPICS[role].search(query):
+    asks_for_live_status = bool(
+        refs
+        or _ACTIVE_DISASTER_QUERY.search(normalized_query)
+        or re.search(
+            r"\b(?:current|latest)\s+(?:status|state|availability)\b|\bstatus\s+of\b|"
+            r"\bwhat\s+(?:is|are)\s+(?:my|its|this|that)\b",
+            normalized_query,
+            re.I,
+        )
+    )
+    if (not policy and not asks_for_live_status and _PROCEDURAL_GUIDANCE.search(query)
+            and _GUIDANCE_TOPICS[role].search(query)):
         return ChatRouteResult(route="GUIDANCE", language=language, reason="verified_portal_workflow_guidance")
     # Specific policy and operational questions keep their evidence-backed
     # routes even when they contain a greeting or capability wording.
@@ -415,13 +426,17 @@ def _active_disasters(db: Session, user: User, query: str) -> tuple[list[dict], 
     role = normalize_role(user.role)
     q = db.query(DisasterEvent)
     normalized_query = re.sub(r"\bdisaters\b", "disasters", query, flags=re.I)
-    active_only = bool(
-        _ACTIVE_DISASTER_QUERY.search(normalized_query)
-        or re.search(r"\b(?:active|current) disasters?\b", normalized_query, re.I)
-    )
+    wanted = _refs(query).get("DIS")
+    explicit_active = bool(re.search(
+        r"\b(?:active|current)\s+disasters?\b|\bdisasters?\s+(?:are|currently)\s+active\b",
+        normalized_query,
+        re.I,
+    ))
+    # A referenced Admin disaster lookup must retain draft, recovery and closed
+    # records unless the user explicitly asks for active/current disasters.
+    active_only = explicit_active or (not wanted and bool(_ACTIVE_DISASTER_QUERY.search(normalized_query)))
     if role != "ADMIN" or active_only:
         q = q.filter(DisasterEvent.status.in_(["ACTIVE", "RESPONSE"]))
-    wanted = _refs(query).get("DIS")
     if wanted:
         q = q.filter(DisasterEvent.public_reference_id == wanted)
     rows = q.order_by(DisasterEvent.updated_at.desc()).limit(MAX_TOOL_ROWS).all()
@@ -1295,7 +1310,13 @@ def _deterministic_evidence_summary(route: str, facts: list[dict], citations: li
     return "I could not verify an answer from current authorized records or applicable policy evidence. Please retry later or ask an authorized operator."
 
 
-def _static_response(route: str, language: str, unsafe_location: bool = False, role: str | None = None) -> str:
+def _static_response(
+    route: str,
+    language: str,
+    unsafe_location: bool = False,
+    role: str | None = None,
+    query: str = "",
+) -> str:
     if unsafe_location:
         return {
             "en": "For privacy, I did not send or retain the location details you entered. Please use the protected incident-location or assignment details screen. You can ask for status without including an address.",
@@ -1316,7 +1337,7 @@ def _static_response(route: str, language: str, unsafe_location: bool = False, r
             "hi": f"नमस्ते! मैं ResQNet {assistant} हूँ। मैं आपकी भूमिका के लिए अनुमत जानकारी और पोर्टल सुविधाओं के बारे में सहायता कर सकता हूँ। अपने अनुरोध या असाइनमेंट के बारे में पूछें। मैं अनुरोध मंजूर या संसाधन भेज नहीं सकता।",
         }[language]
     if route == "GUIDANCE":
-        return _application_guidance_response(role or "", language)
+        return _application_guidance_response(role or "", language, query)
     if route == "RESTRICTED":
         return {"en": "I can provide read-only guidance and authorized information, but I cannot perform that privileged operation or disclose credentials, OTPs, or restricted records. Use the existing authorized ResQNet operation.",
                 "te": "నేను అనుమతించిన సమాచారం మాత్రమే ఇవ్వగలను; ఆ ప్రత్యేక చర్య చేయలేను లేదా రహస్య సమాచారాన్ని వెల్లడించలేను. ResQNetలోని అధీకృత విధానాన్ని ఉపయోగించండి.",
@@ -1326,7 +1347,7 @@ def _static_response(route: str, language: str, unsafe_location: bool = False, r
             "hi": "कृपया बताएं कि किस अनुरोध, असाइनमेंट, आपदा या नीति की बात है। निजी पता, फोन, पहचान संख्या या OTP न भेजें।"}[language]
 
 
-def _application_guidance_response(role: str, language: str) -> str:
+def _application_guidance_response(role: str, language: str, query: str = "") -> str:
     """Short, deterministic portal help based on the implemented role pages."""
     role = normalize_role(role)
     if role == "CITIZEN":
@@ -1334,6 +1355,12 @@ def _application_guidance_response(role: str, language: str) -> str:
             "en": "Open Request relief. Choose an active disaster and assistance type, enter the people affected, and for food enter the requested packet quantity. Add the incident address and the location fields shown (state and district, plus applicable city, ward, mandal, village, locality or PIN), describe the need, confirm that the address is the incident location, then submit. Automatic eligibility may route uncertain or mismatched location details for human review. Use My requests to track status; use Emergency SOS for urgent danger.",
             "te": "Request relief తెరిచి క్రియాశీల విపత్తు మరియు సహాయ రకాన్ని ఎంచుకోండి. ప్రభావితుల సంఖ్య, ఆహారం అయితే ప్యాకెట్ల పరిమాణం, సంఘటన చిరునామా, చూపిన ప్రాంత వివరాలు మరియు అవసర వివరణ ఇవ్వండి. చిరునామా సంఘటన స్థలమేనని నిర్ధారించి సమర్పించండి. అనిశ్చిత లేదా సరిపోని స్థల వివరాలు మానవ సమీక్షకు వెళ్లవచ్చు. My requestsలో స్థితిని చూడండి; తక్షణ ప్రమాదంలో Emergency SOS ఉపయోగించండి.",
             "hi": "Request relief खोलें। सक्रिय आपदा और सहायता प्रकार चुनें, प्रभावित लोगों की संख्या दें, और भोजन के लिए पैकेट की मात्रा भरें। घटना का पता और दिखाए गए क्षेत्र विवरण (राज्य, जिला तथा लागू शहर, वार्ड, मंडल, गाँव, इलाका या PIN) भरें, आवश्यकता बताएँ, पुष्टि करें कि पता घटना स्थल का है, फिर जमा करें। अनिश्चित या मेल न खाते स्थान विवरण मानव समीक्षा में जा सकते हैं। स्थिति My requests में देखें; तात्कालिक खतरे में Emergency SOS उपयोग करें।",
+        }
+    elif role == "VOLUNTEER" and re.search(r"\b(?:availability|available|on duty)\b", query, re.I):
+        answers = {
+            "en": "Open Volunteer Management and the My Profile tab. Use Availability status to update your profile status. Review your skills, training and operational areas there too; changing reviewed operational areas can return your profile to Administrator review. A profile status is not a disaster-specific availability declaration or an assignment, and only the authorized workflow can set on-duty status.",
+            "te": "Volunteer Managementలో My Profile తెరవండి. Availability status ద్వారా మీ ప్రొఫైల్ స్థితిని మార్చండి. అక్కడే నైపుణ్యాలు, శిక్షణ మరియు కార్యకలాప ప్రాంతాలను సమీక్షించండి; సమీక్షించిన ప్రాంతాలను మార్చితే Administrator సమీక్షకు తిరిగి వెళ్లవచ్చు. ప్రొఫైల్ స్థితి విపత్తు-ప్రత్యేక లభ్యత ప్రకటన లేదా అసైన్‌మెంట్ కాదు; ON_DUTY స్థితిని అధీకృత విధానమే అమర్చుతుంది.",
+            "hi": "Volunteer Management में My Profile खोलें। Availability status से अपनी प्रोफ़ाइल स्थिति बदलें। वहीं कौशल, प्रशिक्षण और संचालन क्षेत्र भी देखें; समीक्षा किए गए संचालन क्षेत्र बदलने पर प्रोफ़ाइल Administrator समीक्षा में लौट सकती है। प्रोफ़ाइल स्थिति आपदा-विशिष्ट उपलब्धता घोषणा या assignment नहीं है; ON_DUTY स्थिति केवल अधिकृत workflow सेट करता है।",
         }
     elif role == "VOLUNTEER":
         answers = {
@@ -1419,7 +1446,9 @@ def execute_chat_turn(
 
     def static_node(state: ChatState) -> dict:
         route = state["route_result"]
-        answer = _static_response(route.route, route.language, unsafe_location=unsafe_location, role=role)
+        answer = _static_response(
+            route.route, route.language, unsafe_location=unsafe_location, role=role, query=state["query"]
+        )
         return {"answer": answer, "citations": [], "operational_sources": [], "limitations": [],
                 "response_status": "COMPLETED", "answer_source": (
                     "DETERMINISTIC_CAPABILITY" if route.route == "CAPABILITY" else
