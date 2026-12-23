@@ -1150,13 +1150,17 @@ def _deterministic_evidence_summary(route: str, facts: list[dict], citations: li
     if route in {"OPERATIONAL", "HYBRID"} and facts:
         disaster_facts = [item for item in facts if isinstance(item, dict) and item.get("reference")
                           and item.get("status") in {"ACTIVE", "RESPONSE"} and item.get("type")]
-        if disaster_facts:
+        if disaster_facts and len(disaster_facts) == len(facts):
             labels = [
                 f"{item.get('name') or item['reference']} ({item.get('status')}; {item.get('severity') or 'severity not recorded'})"
                 for item in disaster_facts[:MAX_TOOL_ROWS]
             ]
-            return ("Active disaster records in ResQNet: " + "; ".join(labels)
-                    + ". These are ResQNet records only, not a worldwide real-time disaster feed.")
+            details = "; ".join(labels)
+            if lang == "te":
+                return f"ResQNetలో క్రియాశీల విపత్తు రికార్డులు: {details}. ఇవి ResQNet రికార్డులు మాత్రమే; ప్రపంచవ్యాప్త తక్షణ ఫీడ్ కాదు."
+            if lang == "hi":
+                return f"ResQNet में सक्रिय आपदा रिकॉर्ड: {details}। ये केवल ResQNet रिकॉर्ड हैं, दुनिया भर की रीयल-टाइम फ़ीड नहीं।"
+            return f"Active disaster records in ResQNet: {details}. These are ResQNet records only, not a worldwide real-time disaster feed."
         snapshots = [item for item in facts if isinstance(item, dict) and item.get("snapshot_at")]
         if snapshots:
             snapshot = snapshots[0]
@@ -1395,7 +1399,7 @@ def execute_chat_turn(
     def answer_node(state: ChatState) -> dict:
         route = state["route_result"]
         evidence = state.get("evidence", {})
-        if (route.route == "OPERATIONAL" and "active_disasters" in route.requested_tools
+        if (route.route == "OPERATIONAL" and route.requested_tools == ["active_disasters"]
                 and not evidence.get("limitations")):
             facts = evidence.get("operational_facts", [])
             sources = evidence.get("operational_sources", [])

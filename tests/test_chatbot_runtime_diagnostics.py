@@ -154,6 +154,40 @@ def test_active_disaster_answers_use_query_results_without_provider(role, facts,
         assert "No active disaster records" in output["answer"]
 
 
+@pytest.mark.parametrize(("language", "expected"), [
+    ("en", "Active disaster records in ResQNet"),
+    ("te", "ResQNetలో క్రియాశీల విపత్తు రికార్డులు"),
+    ("hi", "ResQNet में सक्रिय आपदा रिकॉर्ड"),
+])
+def test_active_disaster_nonempty_summary_respects_selected_language(language, expected):
+    answer = chatbot._deterministic_evidence_summary(
+        "OPERATIONAL", [{"reference": "RSQ-DIS-TEST", "name": "Synthetic flood", "type": "FLOOD",
+                         "status": "ACTIVE", "severity": "HIGH"}], [], [], language,
+    )
+    assert expected in answer
+
+
+def test_mixed_operational_facts_do_not_trigger_disaster_only_fast_path(monkeypatch):
+    route = chatbot.ChatRouteResult(route="OPERATIONAL", language="en", reason="authorized_operational_query",
+                                    requested_tools=["active_disasters", "my_request_status"])
+    captured = []
+
+    def answer(_db, _user, state):
+        captured.append(state["evidence"]["operational_facts"])
+        return {"answer": "Synthetic combined answer.", "response_status": "COMPLETED"}
+
+    monkeypatch.setattr(chatbot, "_required_mfa", lambda *_args: None)
+    monkeypatch.setattr(chatbot, "_tool_facts", lambda *_args: (
+        [{"reference": "RSQ-DIS-TEST", "name": "Synthetic flood", "type": "FLOOD", "status": "ACTIVE"},
+         {"request_reference": "RSQ-REQ-TEST", "request_status": "SUBMITTED"}], [], [],
+    ))
+    monkeypatch.setattr(chatbot, "_answer_with_provider", answer)
+    output = chatbot.execute_chat_turn(db=None, user=SimpleNamespace(role="CITIZEN"), organization=None,
+                                       text="active disaster and my request status", language="en", history=[])
+    assert output["response_status"] == "COMPLETED"
+    assert len(captured) == 1 and len(captured[0]) == 2
+
+
 def test_live_disaster_query_does_not_claim_a_worldwide_real_time_feed():
     assert "worldwide real-time disaster feed" in chatbot._deterministic_evidence_summary(
         "OPERATIONAL", [{"snapshot_at": "synthetic", "active_disasters": 0}], [], [], "en"
