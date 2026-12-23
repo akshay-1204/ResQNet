@@ -50,6 +50,12 @@ def test_streamlit_keeps_access_tokens_server_side_and_no_refresh_token():
     assert 'st.session_state["access_token"] = access' in app_source
 
 
+def test_successful_login_skips_only_the_redundant_restore_on_its_next_rerun():
+    app_source = FRONTEND_APP.read_text(encoding="utf-8")
+    assert 'st.session_state["browser_auth_skip_restore_once"] = True' in app_source
+    assert 'st.session_state.pop("browser_auth_skip_restore_once", False)' in app_source
+
+
 def test_browser_component_protocol_is_versioned_and_sends_to_its_parent_origin():
     source = WIDGET.read_text(encoding="utf-8")
     assert 'type: "streamlit:componentReady", apiVersion: 1' in source
